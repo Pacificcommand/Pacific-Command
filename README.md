@@ -185,6 +185,11 @@ All keys can be changed in Settings › Controls.
   7,000, a cruiser 10-11,000, a battleship 14,000), so small ships see first. By day, firing
   gives a ship away out to the range of her guns for 20 seconds. A contact that slips away
   leaves a fading "lost" marker where she was last seen.
+- Rain squalls drift across overcast and night battles (now and then on a clear day). Inside
+  one, lookouts on both sides see only a short way; the plot outlines them when zoomed out and
+  the detection plate says when you are in one. Radar sees through rain, so a squall hides you
+  well from Japanese ships (little radar) and much less from radar-equipped ones. Damaged or
+  outgunned ships, yours and theirs, run for a squall to break contact.
 - Detection plate (top left): your concealment by sea (and how far your gun flashes are seen
   at night), how far your lookouts see a PT boat / destroyer / battleship in this weather,
   radar, main gun, secondary, AA, torpedo and sonar ranges, and a DETECTED / Not detected

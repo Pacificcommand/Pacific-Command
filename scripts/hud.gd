@@ -866,6 +866,8 @@ func _refresh_detection(p: Ship, W: Dictionary) -> void:
 	lbl.detected.text = ("DETECTED" if det else "Not detected") + why
 	lbl.detected.add_theme_color_override("font_color", C_RED if det else C_GREEN)
 	lbl.det_conceal.text = "%s by sea%s" % [U.yards(cc[0]), (" · %s firing" % U.yards(cc[1])) if cc[1] > cc[0] * 1.05 else ""]
+	if B.in_rain:
+		lbl.det_conceal.text += " · in a rain squall"
 	var eye: float = W.vis * (p.T.night_eye if W.night else 1.0)
 	lbl.det_spot.text = "PT %s · DD %s · BB %s" % [U.yards(eye * 0.5), U.yards(eye * 1.0), U.yards(eye * 2.0)]
 	lbl.det_radar.text = U.yards(p.T.radar) if p.T.radar > 0.0 and p.mod_health("director") > 0.0 else ("knocked out" if p.T.radar > 0.0 else "none")
@@ -1150,6 +1152,20 @@ func _draw_overlay() -> void:
 		overlay.draw_arc(pc, 9.0, 0, TAU, 24, Color(0.55, 0.85, 1.0, 0.9), 1.6)
 		var fwv := U.fwd(p.h)
 		overlay.draw_line(pc, pc + Vector2(fwv.x, fwv.y) * 18.0, Color(0.55, 0.85, 1.0, 0.9), 1.6)
+	# rain squalls: from wide views the veil is too thin to see, so the plot outlines them
+	if px_per_m < 0.6 and B.squalls != null:
+		for c in B.squalls.cells:
+			var f: float = B.squalls.fade_of(c)
+			if f < 0.2:
+				continue
+			var cc := _p(c.x, c.z)
+			var cr: float = c.r * px_per_m
+			if cr < 6.0 or not Rect2(Vector2.ZERO, vs).grow(cr).has_point(cc):
+				continue
+			var rc := Color(0.75, 0.82, 0.9, 0.45 * f)
+			_dashed_circle(cc, cr, rc)
+			_dashed_circle(cc, cr * 0.55, Color(rc, 0.25 * f))
+			overlay.draw_string(font, cc + Vector2(-16, 4), "Rain", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, rc)
 	# reported enemy position until they are found
 	var rp: Dictionary = B.report
 	if rp.active:

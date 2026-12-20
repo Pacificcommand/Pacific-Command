@@ -739,7 +739,7 @@ func solo(s: Ship, tgt: Ship, R: float) -> float:
 		return torpedo_run(s, tgt, R)
 	if B.t >= s.tactic_until or s.tactic == "":
 		pick_tactic(s, tgt, R)
-	s.smoke_on = s.tactic == "hide" and s.T.smoke
+	s.smoke_on = s.tactic == "hide" and s.T.smoke and B.squalls.depth_at(s.x, s.z) < 0.3
 	var to_t := s.bearing_to(tgt.x, tgt.z)
 	var mr := s.max_range()
 	s.tele = 6
@@ -769,7 +769,15 @@ func solo(s: Ship, tgt: Ship, R: float) -> float:
 			return torpedo_run(s, tgt, R)
 		"hide":
 			s.ai_state = "making smoke"
-			# steer so the smoke lies between us; squalls and existing smoke count too
+			# a rain squall close by is the best hiding place: run into it and weave in the rain
+			var sq: Dictionary = B.squalls.nearest(s.x, s.z, 6000.0)
+			if not sq.is_empty():
+				s.ai_state = "hiding in a squall"
+				var dc := U.hyp(sq.x - s.x, sq.z - s.z)
+				if dc > sq.r * 0.35:
+					return s.bearing_to(sq.x, sq.z)
+				return s.h + deg_to_rad(25.0) * sin(B.t * 0.05 + s.bob_phase)
+			# steer so the smoke lies between us; existing smoke counts too
 			var best = null
 			var bd := 1e9
 			for sm in B.smokes:
@@ -798,9 +806,11 @@ func pick_tactic(s: Ship, tgt: Ship, R: float) -> void:
 		w.open += 2.0; w.close = 0.2
 	if tgt_hurt:
 		w.close += 1.5
+	var squall_near: bool = not B.squalls.nearest(s.x, s.z, 6000.0).is_empty()
 	if me_hurt:
 		w.open += 1.0
 		w.hide += 1.5 if s.T.smoke else 0.0
+		w.hide += 2.0 if squall_near else 0.0
 	if torps:
 		w.circle_torp += 2.0 if R < s.T.torp.range * 1.1 else 0.8
 	if tgt.v > 20.0 * Data.KN and absf(rad_to_deg(U.ang_d(tgt.h, tgt.bearing_to(s.x, s.z)))) < 50.0:
@@ -817,6 +827,7 @@ func pick_tactic(s: Ship, tgt: Ship, R: float) -> void:
 		w.zigzag += 0.5
 		w.hide += 0.8 if s.T.smoke else 0.0
 		w.close *= 0.4
+		w.hide += 1.0 if squall_near else 0.0
 	if ijn:
 		# light guns, thin plating, superb torpedoes: don't trade salvos with a US destroyer
 		w.open += 1.5

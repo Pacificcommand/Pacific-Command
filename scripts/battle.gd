@@ -63,6 +63,9 @@ var crew: Crew
 var ai: AI
 var air: Air
 var terrain: Terrain
+var squalls: Squalls           # rain squalls (scripts/squalls.gd)
+var in_rain := false           # the player is inside a squall
+var rain_said := -99.0
 var support: Array = []        # support ship types bought with reputation for this battle
 var tally := {}                # what the player's ship and officers did, for the career (see Career.apply_battle)
 var pause_uses := 0
@@ -93,6 +96,9 @@ func _ready() -> void:
 	add_child(air)
 	terrain = Terrain.new()
 	add_child(terrain)
+	squalls = Squalls.new()
+	squalls.B = self
+	add_child(squalls)
 	hud = load("res://scripts/hud.gd").new()
 	add_child(hud)
 	scenario = Game.start_scenario
@@ -146,6 +152,7 @@ func _test_args() -> void:
 	if _test.has("weather"):
 		weather = _test.weather
 		apply_weather()
+		_setup_squalls()     # the squalls were made for the scenario's own weather
 	if _test.has("auto"):
 		autopilot = true
 	if _test.has("nofollow"):
@@ -478,6 +485,8 @@ func new_game() -> void:
 	for s in ships:
 		s.queue_free()
 	ships.clear(); shells.clear(); torps.clear(); smokes.clear(); stars.clear(); events.clear(); charges.clear(); wrecks.clear()
+	squalls.clear()
+	in_rain = false
 	fx.clear()
 	t = 0.0; salvo_n = 0; over = ""; shake = 0.0; started = false
 	set_meta("settled", false)
@@ -561,6 +570,7 @@ func new_game() -> void:
 		camst.th = maxf(VIEWS.ship, player.T.L * 3.2)
 	camst.h = camst.th
 	apply_weather()
+	_setup_squalls()
 	set_speed(1.0)
 	update_visibility()
 	hud.on_new_game()
@@ -1145,6 +1155,7 @@ func save_state() -> Dictionary:
 		tl.append({"x": tp.x, "z": tp.z, "h": tp.h, "v": tp.v, "left": tp.left, "team": tp.team, "owner": idx.call(tp.owner), "dud": tp.dud, "warned": tp.warned, "depth": tp.get("depth", 3.0)})
 	d.torps = tl
 	d.smokes = smokes.duplicate(true)
+	d.squalls = squalls.save()
 	d.stars = stars.duplicate(true)
 	d.air = air.save()
 	d.terrain = terrain.save()
@@ -1182,6 +1193,7 @@ func load_state(d: Dictionary) -> void:
 		var oi := int(td.owner)
 		torps.append({"x": td.x, "z": td.z, "h": td.h, "v": td.v, "left": td.left, "team": td.team, "owner": ships[oi] if oi >= 0 else null, "dud": td.dud, "warned": td.warned, "depth": td.depth})
 	smokes = d.smokes.duplicate(true)
+	squalls.restore(d.get("squalls", {}))
 	stars = d.stars.duplicate(true)
 	terrain.setup(d.get("terrain", []))
 	air.restore(d.get("air", []))
@@ -1298,6 +1310,7 @@ func _step(dt: float) -> void:
 	step_torps(dt)
 	air.step(dt)
 	_step_smokes(dt)
+	squalls.step(dt)
 	fx.step(dt)
 	if report.active:
 		var f := U.fwd(report.h)
@@ -1632,8 +1645,8 @@ func can_see(obs: Ship, tgt: Ship) -> bool:
 		# looking through the periscope: shorter horizon, nothing from deep
 		if obs.depth == 2:
 			return false
-		return d < minf(W.vis * tgt.T.get("size_vis", 1.0), 5500.0) and los_clear(obs.x, obs.z, tgt.x, tgt.z)
-	if d > detect_range(obs, tgt):
+		return d < minf(W.vis * tgt.T.get("size_vis", 1.0), 5500.0) * squalls.sight(obs.x, obs.z, tgt.x, tgt.z) and los_clear(obs.x, obs.z, tgt.x, tgt.z)
+	if d > detect_range(obs, tgt) * squalls.sight(obs.x, obs.z, tgt.x, tgt.z):
 		return false
 	return los_clear(obs.x, obs.z, tgt.x, tgt.z)
 
@@ -1675,6 +1688,31 @@ const BLOOM_T := 20.0       # seconds a ship stays given away after firing by da
 const BLOOM_VIS := 2.6      # ... but never farther than this many times the weather's visibility
 const HIDE_LINGER := 3.0    # an enemy stays drawn this long after the last sighting
 const GHOST_T := 180.0      # the last-known marker fades over this long
+
+## Rain squalls for this battle, scattered over the sea between us and the enemy report.
+## Test flags: --squalls=N (how many), --squallat=DX,DZ[,R] (one squall at an offset from us).
+func _setup_squalls() -> void:
+	if scenario in ["duel", "ddcv"] or player == null:
+		squalls.clear()
+		return
+	var cx: float = player.x
+	var cz: float = player.z
+	var half := 14000.0
+	if report.get("active", false):
+		cx = (player.x + report.x) * 0.5
+		cz = (player.z + report.z) * 0.5
+		half = maxf(12000.0, U.hyp(report.x - player.x, report.z - player.z) * 0.6 + 7000.0)
+	var sd: int = int(_test.seed) * 7 + 3 if _test.has("seed") else randi()
+	squalls.setup(weather, cx, cz, half, sd, int(_test.squalls) if _test.has("squalls") else -1)
+	if _test.has("tele"):
+		player.tele = int(_test.tele)    # test: engine order index into Data.TELE
+	if _test.has("squallat"):
+		var a: PackedStringArray = String(_test.squallat).split(",")
+		squalls.add_at(player.x + float(a[0]), player.z + float(a[1]), float(a[2]) if a.size() > 2 else 1500.0)
+	if _test.has("trace"):
+		for c in squalls.cells:
+			print("squall at %d,%d r=%d (from us %d m)" % [c.x, c.z, c.r, U.hyp(c.x - player.x, c.z - player.z)])
+
 
 ## No fog of war: filming scenes and tests that point the camera at the enemy.
 func fog_off() -> bool:
@@ -1737,6 +1775,8 @@ func update_visibility() -> void:
 				continue
 			a.vis[b.ship_name] = can_see(a, b)
 			var rr: float = a.T.radar * (0.55 + 0.45 * b.T.get("size_vis", 1.0))
+			if squalls.depth_at(b.x, b.z) > 0.3:
+				rr *= Squalls.RADAR_CLUTTER   # rain clutter on the scope
 			a.radar[b.ship_name] = a.alive and a.T.radar > 0.0 and a.mod_health("director") > 0.0 and a.range_to(b) < rr and not b.submerged() and not (a.submerged() and a.depth == 2)
 	# ships share contacts by radio (TBS), so a target one ship sees can be engaged by its consorts
 	for a in ships:
@@ -1763,6 +1803,21 @@ func update_visibility() -> void:
 		b.shown = t - b.lost_t < HIDE_LINGER or (not b.alive and b.spotted_once)
 	# the lookouts call it when the enemy first has us in sight, and when we slip away
 	var det := detected(p)
+	# into and out of a rain squall
+	var rd := squalls.depth_at(p.x, p.z)
+	if p.alive and started:
+		if not in_rain and rd > 0.25:
+			in_rain = true
+			if t - rain_said > 40.0:
+				rain_said = t
+				var Wr: Dictionary = Data.WEATHER[weather]
+				var inside: float = Wr.vis * exp(-700.0 / Squalls.RAIN_M)   # a destroyer, from 700 m in
+				say("Into a rain squall. Lookouts can see about %s; the enemy can barely see us." % U.yards(inside))
+		elif in_rain and rd < 0.05:
+			in_rain = false
+			if t - rain_said > 40.0:
+				rain_said = t
+				say("Out of the squall.")
 	# a change is called only once it has held for a while (not every flicker at the edge);
 	# the first sighting is called at once
 	if det != det_pending:
