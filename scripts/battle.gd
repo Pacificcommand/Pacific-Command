@@ -64,6 +64,7 @@ var ai: AI
 var air: Air
 var terrain: Terrain
 var squalls: Squalls           # rain squalls (scripts/squalls.gd)
+var lights: Searchlights       # night searchlights (scripts/searchlights.gd)
 var in_rain := false           # the player is inside a squall
 var rain_said := -99.0
 var support: Array = []        # support ship types bought with reputation for this battle
@@ -99,6 +100,9 @@ func _ready() -> void:
 	squalls = Squalls.new()
 	squalls.B = self
 	add_child(squalls)
+	lights = Searchlights.new()
+	lights.B = self
+	add_child(lights)
 	hud = load("res://scripts/hud.gd").new()
 	add_child(hud)
 	scenario = Game.start_scenario
@@ -160,14 +164,19 @@ func _test_args() -> void:
 	if _test.has("aim"):
 		aim_mode = _test.aim
 	if _test.has("close"):
-		# move the enemy closer for testing
-		var d := float(_test.close)
+		# move the enemy closer for testing: the whole force slides in along its bearing until the
+		# nearest ship is this far off, keeping its formation
+		var near: Ship = null
 		for s in ships:
-			if not s.is_player:
-				var b := player.bearing_to(s.x, s.z)
-				var off := Vector2(s.x - ships[1].x, s.z - ships[1].z)
-				s.x = sin(b) * d + off.x
-				s.z = -cos(b) * d + off.y
+			if s.team != player.team and (near == null or player.range_to(s) < player.range_to(near)):
+				near = s
+		if near != null:
+			var b := player.bearing_to(near.x, near.z)
+			var shift := player.range_to(near) - float(_test.close)
+			for s in ships:
+				if s.team != player.team:
+					s.x -= sin(b) * shift
+					s.z += cos(b) * shift
 	if _test.has("start"):
 		hud.brief.visible = false
 		begin()
@@ -367,6 +376,21 @@ func _test_args() -> void:
 				if q.home == player and q.state in ["cap", "hold", "outbound"] and q.n > 1:
 					air._kill_plane(q, cv[1] if cv.size() > 1 else "")
 					break)
+	if _test.has("lighton"):
+		# recording: --lighton=T[,Ship_Name][,OFF]: a ship (the player if not named) opens her searchlights
+		# T s into the clip and keeps them on, or douses them at OFF
+		var lv: PackedStringArray = String(_test.lighton).split(",")
+		var ln: String = lv[1].replace("_", " ") if lv.size() > 1 else player.ship_name
+		for o in ships:
+			if o.ship_name == ln:
+				var who: Ship = o
+				after(float(lv[0]), func():
+					who.light_hold = true
+					lights.switch(who, true))
+				if lv.size() > 2:
+					after(float(lv[2]), func():
+						who.light_hold = false
+						lights.switch(who, false))
 	if _test.has("torpaim"):
 		torp_aim = true
 		if player.target:
@@ -486,6 +510,7 @@ func new_game() -> void:
 		s.queue_free()
 	ships.clear(); shells.clear(); torps.clear(); smokes.clear(); stars.clear(); events.clear(); charges.clear(); wrecks.clear()
 	squalls.clear()
+	lights.clear()
 	in_rain = false
 	fx.clear()
 	t = 0.0; salvo_n = 0; over = ""; shake = 0.0; started = false
@@ -1194,6 +1219,7 @@ func load_state(d: Dictionary) -> void:
 		torps.append({"x": td.x, "z": td.z, "h": td.h, "v": td.v, "left": td.left, "team": td.team, "owner": ships[oi] if oi >= 0 else null, "dud": td.dud, "warned": td.warned, "depth": td.depth})
 	smokes = d.smokes.duplicate(true)
 	squalls.restore(d.get("squalls", {}))
+	lights.clear()
 	stars = d.stars.duplicate(true)
 	terrain.setup(d.get("terrain", []))
 	air.restore(d.get("air", []))
@@ -1262,6 +1288,7 @@ func _process(delta: float) -> void:
 		n.time_scale = ts
 	for s in ships:
 		s.update_visual(t)
+	lights.render(cam)
 	_draw_shells()
 	var _fx_t0 := Time.get_ticks_usec()
 	fx.render(cam.position)
@@ -1311,6 +1338,7 @@ func _step(dt: float) -> void:
 	air.step(dt)
 	_step_smokes(dt)
 	squalls.step(dt)
+	lights.step(dt)
 	fx.step(dt)
 	if report.active:
 		var f := U.fwd(report.h)
@@ -1662,17 +1690,22 @@ func detect_range(obs: Ship, tgt: Ship) -> float:
 	var fire := 0.0
 	for f in tgt.fires:
 		fire += f.int
+	if obs.beam_lit > 0.0 and not tgt.light_on:
+		rng *= Searchlights.DAZZLE   # lookouts blinded by the glare
 	if tgt.T.get("ground", false) and not W.night and weather != "fog":
 		# works on shore are on the chart and stand against the land: seen from well out by day
 		rng = maxf(rng, W.vis * 1.6)
 	if W.night or weather == "fog":
 		if t - tgt.last_fired < 3.0:
-			var flash: float = clampf(tgt.gun.size, 0.35, 1.0)
-			rng = maxf(rng, (6000.0 if W.night else 2500.0) * flash)
+			rng = maxf(rng, flash_range(tgt.gun))
 		if fire > 0.0:
 			rng = maxf(rng, (2500.0 if W.night else 1600.0) + fire * 1300.0)
 		if tgt.illum > 0.0:
 			rng = maxf(rng, 6000.0)
+		if tgt.beam_lit > 0.0:
+			rng = maxf(rng, Searchlights.LIT_VIS)
+		if tgt.light_on:
+			rng = maxf(rng, Searchlights.SOURCE_VIS)
 	else:
 		# by day: gun smoke and flashes give a firing ship away out to the reach of the guns
 		# she fired, for BLOOM_T seconds after the last salvo; a burning ship trails a smoke
@@ -1682,6 +1715,13 @@ func detect_range(obs: Ship, tgt: Ship) -> float:
 		if fire > 0.0:
 			rng *= 1.0 + minf(fire, 2.0) * 0.15
 	return rng
+
+
+## How far off a gun flash is seen in the dark or fog: a 5-inch salvo 6 km (half scale) at night,
+## a 16-inch one nearly 10.
+func flash_range(g: Dictionary) -> float:
+	var k: float = clampf(g.size, 0.35, 1.0) if g.size <= 1.0 else sqrt(g.size)
+	return (6000.0 if Data.WEATHER[weather].night else 2500.0) * k
 
 
 const BLOOM_T := 20.0       # seconds a ship stays given away after firing by day
@@ -1754,7 +1794,12 @@ func concealment(s: Ship) -> Array:
 		base *= 1.0 - 0.5 * Career.mod("stealth")
 	var bloom := base
 	if W.night or weather == "fog":
-		bloom = maxf(base, (6000.0 if W.night else 2500.0) * clampf(s.gun.size, 0.35, 1.0))
+		bloom = maxf(base, flash_range(s.gun))
+		if s.beam_lit > 0.0:
+			base = maxf(base, Searchlights.LIT_VIS)
+		if s.light_on:
+			base = maxf(base, Searchlights.SOURCE_VIS)
+		bloom = maxf(bloom, base)
 	else:
 		bloom = maxf(base, minf(s.max_range(), W.vis * BLOOM_VIS))
 	return [base, bloom]
@@ -1853,7 +1898,17 @@ func fire_salvo(s: Ship, tgt: Ship, ready: Array, g: Dictionary) -> void:
 	var seen: bool = s.vis.get(tgt.ship_name, false)
 	var W: Dictionary = Data.WEATHER[weather]
 	var dir_ok := 1.0 if s.mod_health("director") > 0.0 else 1.8
-	var vis_pen := (1.25 if W.night and tgt.illum <= 0.0 else 1.0) if seen else 1.7
+	# aimed by radar at a ship nobody can see. In the dark this gets poor at long range: the shell
+	# splashes cannot be spotted, so night fights are settled close in or under a light
+	var vis_pen := 1.7
+	if W.night or weather == "fog":
+		vis_pen = lerpf(1.4, 3.0, clampf((R - 2000.0) / 8000.0, 0.0, 1.0))
+	if seen:
+		vis_pen = 1.25 if W.night and tgt.illum <= 0.0 else 1.0
+		if W.night and tgt.beam_lit > 0.0:
+			vis_pen = Searchlights.LIT_AIM       # pinned in a searchlight
+		elif W.night and tgt.light_on:
+			vis_pen = Searchlights.SOURCE_AIM    # her own lights are the aiming point
 	var e := s.eff()
 	var skill: float = s.T.get("gunnery", 1.0)   # crew training: barge and merchant gunners were not navy-trained
 	if s.is_player:
@@ -2069,6 +2124,7 @@ func damage(s: Ship, lx: float, lz: float, dmg: float, kind: String, shooter: Sh
 	if shooter != null:
 		s.last_hit_by = shooter
 		s.last_hit_kind = kind
+	var lamp_hit := lights.hit(s, lx, dmg) if kind == "shell" else ""
 	# armour: a shell that cannot get through the belt only scratches the ship
 	var ar := s.armor()
 	if kind != "torpedo" and ar > 0.0:
@@ -2095,6 +2151,8 @@ func damage(s: Ship, lx: float, lz: float, dmg: float, kind: String, shooter: Sh
 	var seen_by_player: bool = player.contact(s)
 	var reach := 14.0 if kind == "torpedo" else (2.5 if small else 7.0)
 	var what: Array = []   # what this hit did, in words
+	if lamp_hit != "":
+		what.append(lamp_hit)
 	if best and bd < reach:
 		var before: float = best.hp
 		best.hp = maxf(0.0, best.hp - dmg * (4.0 if kind == "torpedo" else 1.0))
@@ -2228,7 +2286,7 @@ func _flush_hit_reports() -> void:
 		if not pd.what.is_empty():
 			var important := false
 			for w in pd.what:
-				for mark in ["knocked out", "out of action", "wrecked", "destroyed", "flooded to prevent", "jammed", "burnt"]:
+				for mark in ["knocked out", "out of action", "wrecked", "destroyed", "flooded to prevent", "jammed", "burnt", "shot out"]:
 					if mark in w:
 						important = true
 			# consorts' hits: only the big news
@@ -2553,6 +2611,8 @@ func step_ship(s: Ship, dt: float) -> void:
 				stats.lost_friends = stats.get("lost_friends", [])
 				stats.lost_friends.append(s.ship_name)
 				_launch_rafts(s)
+	elif s.gone:
+		return      # on the bottom: her burning oil is in `wrecks` now
 	else:
 		s.sinking += dt
 		var fast := 3.0 if s.mag_blown else 1.0
@@ -3262,6 +3322,30 @@ func order_scout() -> void:
 		say("No scout plane ready.")
 	else:
 		say("Scout plane away. It will report what it finds.", "good")
+
+
+## The player's searchlights: they follow the target, or the mouse when there is none.
+func toggle_light() -> void:
+	var p := player
+	if not p.alive:
+		return
+	if p.light_on:
+		lights.switch(p, false)
+		say("Searchlights doused.")
+		return
+	if Searchlights.count(p.T) == 0:
+		say("No searchlights fit for a night action on this ship.")
+	elif not Data.WEATHER[weather].night:
+		say("Searchlights are for the night.")
+	elif p.light_n <= 0:
+		say("Our searchlights are shot out.", "bad")
+	elif p.submerged():
+		say("Surface first.")
+	else:
+		lights.switch(p, true)
+		if p.light_on:
+			Audio.ui("click")
+			say("Searchlights on, reach %s. Everyone can see us now." % U.yards(Searchlights.reach(p)), "bad")
 
 
 func toggle_smoke() -> void:

@@ -52,6 +52,19 @@ var torps: Array = []        # {g, x, n, ang, left, hp, reload_t, node}
 var aa_ang: Array = []
 var dir_ang := 0.0
 var illum := 0.0             # seconds left lit by an enemy star shell
+# searchlights (scripts/searchlights.gd)
+var light_on := false
+var light_n := 0             # lamps left
+var light_brg := 0.0         # compass bearing of the beam
+var light_glow := 0.0        # shutters: 0 closed .. 1 open (visual)
+var light_cd := 0.0          # AI: seconds before she may open them again
+var light_hits := 0          # hits taken since they were opened
+var light_since := 0.0
+var light_hold := false      # filming: keep them on whatever the AI thinks
+var light_want := false      # AI: wanted on at this look
+var light_mark := Vector2.INF # where the target was last held
+var beam_lit := 0.0          # seconds left lit by an enemy searchlight
+var lit_by: Ship = null
 
 # fire control
 var target: Ship = null
@@ -142,6 +155,7 @@ func setup(p_type: String, p_team: String, p_name: String, px: float, pz: float,
 	for md in T.modules:
 		modules.append({"label": md[0], "kind": md[1], "x": md[2], "hp": md[3], "max": md[3], "ref": null})
 	dc_left = int(T.get("depth_charges", 0))
+	light_n = Searchlights.count(T)
 	for m in mounts:
 		modules.append({"label": m.g, "kind": "mount", "x": m.x, "hp": m.hp, "max": m.hp, "ref": m})
 	for t in torps:
@@ -442,7 +456,7 @@ func update_visual(t: float) -> void:
 const SAVE_FIELDS := ["type_id", "team", "ship_name", "is_player", "objective", "escaped", "route_h", "dest_dist", "side",
 	"group", "leader_flag", "detached", "escort_group", "tactic", "tactic_until", "zig", "zig_t",
 	"x", "z", "h", "v", "tele", "rud", "rud_cmd", "rud_jam_until", "roll", "pitch", "sink", "sinking", "alive", "gone", "mag_blown",
-	"crew", "flood", "flood_side", "flood_fwd", "dir_ang", "illum", "q", "fire", "smoke_on", "star_cd", "torp_cd",
+	"crew", "flood", "flood_side", "flood_fwd", "dir_ang", "illum", "light_on", "light_n", "light_brg", "light_cd", "light_hits", "light_since", "beam_lit", "q", "fire", "smoke_on", "star_cd", "torp_cd",
 	"ai_state", "evade_until", "spotted_once", "weave_t", "last_fired", "bloom_r", "bloom_until", "lost_t", "seen_x", "seen_z", "seen_h", "protect", "rescued", "aground", "depth", "depth_m", "battery", "dc_left", "dc_cd", "hh_cd", "asw_state"]
 
 

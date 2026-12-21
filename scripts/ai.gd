@@ -55,6 +55,16 @@ func reset() -> void:
 
 ## Decide where ship s steers and how fast. Called every 0.5 s of battle time.
 func step(s: Ship) -> void:
+	s.light_want = false
+	_step(s)
+	# searchlights stay on only while the ship's tactics ask for them
+	if not s.light_hold and s.light_on != s.light_want:
+		if s.light_on:
+			s.light_cd = maxf(s.light_cd, randf_range(35.0, 70.0))
+		B.lights.switch(s, s.light_want)
+
+
+func _step(s: Ship) -> void:
 	var tgt := pick_target(s)
 	var want := s.h
 	# the player's orders to a friendly ship come first
@@ -169,6 +179,8 @@ func nearest_noticed(s: Ship, prefer_obj: bool) -> Ship:
 			d -= 2500.0   # raiders go for the convoy
 		# a ship that just fired nearby gives itself away even if unseen
 		var noticed: bool = s.contact(o) or (B.t - o.last_fired < 4.0 and d < 7000.0 * clampf(o.gun.size, 0.3, 1.0))
+		if o.light_on:
+			d *= 0.5      # searchlights draw every gun in sight
 		if noticed and d < bd:
 			bd = d; best = o
 	return best
@@ -502,6 +514,7 @@ func warship(s: Ship, tgt: Ship) -> float:
 	s.target = tgt
 	s.fire = true
 	var R := s.range_to(tgt)
+	searchlight(s, tgt, R)
 	night_illumination(s, tgt, R)
 	# torpedoes: any warship with a shot takes it; Japanese destroyers live for it
 	if torpedo_chance(s, tgt, R):
@@ -529,14 +542,41 @@ func retreat(s: Ship, tgt: Ship) -> float:
 	return away
 
 
+## At night, the enemy ship whose gun flashes light the horizon: nearest that fired in the last 40 s
+## within half as far again as a flash can be placed. Only for ships that must close to fight
+## (little or no radar); destroyers with empty tubes stay away.
+func _flashes(s: Ship) -> Ship:
+	if not Data.WEATHER[B.weather].night or s.T.radar >= 5000.0 or s.light_n <= 0:
+		return null
+	if s.cls() in ["dd", "de"] and s.torps_left() == 0:
+		return null
+	var best: Ship = null
+	var bd := 1e9
+	for o in B.ships:
+		if o.team == s.team or not o.alive or o.escaped or B.t - o.last_fired > 40.0:
+			continue
+		var d := s.range_to(o)
+		if d < bd and d < B.flash_range(o.gun) * 1.5:
+			bd = d; best = o
+	return best
+
+
 func search(s: Ship, F, leader: Ship) -> float:
 	s.ai_state = "search"
 	s.fire = false
+	light_sweep(s)
 	s.smoke_on = false
 	if F != null and leader != null and leader != s and not s.detached:
 		return keep_station(s, leader)
 	if s.escort_group != "":
 		return escort_station(s)
+	var fl := _flashes(s)
+	if fl != null:
+		# shelled out of the dark: run for the gun flashes to get within sight
+		s.ai_state = "closing the gun flashes"
+		s.tele = 6
+		s.light_mark = Vector2(fl.x, fl.z)
+		return s.bearing_to(fl.x, fl.z) + s.side * deg_to_rad(20.0)
 	if s.route_h != 0.0 or s.dest_dist > 0.0:
 		s.tele = 3
 		return s.route_h
@@ -549,7 +589,62 @@ func search(s: Ship, F, leader: Ship) -> float:
 	return s.bearing_to(near.x, near.z) + s.side * deg_to_rad(8.0) if near else s.h
 
 
+## Searchlights. The Japanese trained to fight with them: at Savo the cruisers lit their targets, at
+## Guadalcanal Hiei opened the battle with hers and was shot to pieces for it. So their big ships
+## open them on a target in reach; destroyers wait until they have nothing left to hide (sighted,
+## or their torpedoes are gone). US ships trusted radar and star shell; one lights up only point
+## blank, now and then, when radar holds something the lookouts cannot see. One ship lights a
+## target for the rest. They are doused when they draw too many hits, when the target is out of
+## reach, and after a minute and a half.
+func searchlight(s: Ship, tgt: Ship, R: float) -> void:
+	if tgt == null or not B.lights.can_use(s) or tgt.T.get("ground", false) or tgt.submerged():
+		return
+	var far := Searchlights.reach(s)
+	if s.contact(tgt):
+		s.light_mark = Vector2(tgt.x, tgt.z)
+	if s.light_on:
+		var stand: int = {"bb": 14, "ca": 9, "cl": 6}.get(s.cls(), 3)     # hits taken before they are doused
+		s.light_want = R < far * 1.1 and s.light_hits < stand and B.t - s.light_since < 90.0 and B.t >= s.evade_until
+		return
+	if s.light_cd > 0.0 or R > far * 0.92 or not s.fire or B.t < s.evade_until:
+		return
+	for o in B.ships:
+		if o.team == s.team and o != s and o.light_on and o.target == tgt:
+			return           # she is lit already
+	var chance := 0.0
+	if s.T.get("nation", "us") == "ijn":
+		if s.cls() in ["dd", "de"]:
+			chance = 0.45 if B.detected(s) or s.torps_left() == 0 else 0.0
+		else:
+			chance = 0.7
+	elif R < 2200.0 and not s.vis.get(tgt.ship_name, false):
+		chance = 0.25
+	if randf() < chance:
+		s.light_want = true
+	else:
+		s.light_cd = randf_range(12.0, 25.0)
+
+
+## Contact lost in the dark: a Japanese ship sweeps her lights over the place for half a minute.
+func light_sweep(s: Ship) -> void:
+	if s.T.get("nation", "us") != "ijn" or s.light_mark == Vector2.INF or not B.lights.can_use(s):
+		return
+	if s.cls() in ["dd", "de"] and s.torps_left() > 0:
+		return           # still stalking
+	if U.hyp(s.light_mark.x - s.x, s.light_mark.y - s.z) > Searchlights.reach(s):
+		return
+	if s.light_on:
+		s.light_want = B.t - s.light_since < 30.0
+	elif s.light_cd <= 0.0:
+		for o in B.ships:
+			if o.team == s.team and o.light_on:
+				return
+		s.light_want = true
+
+
 func night_illumination(s: Ship, tgt: Ship, R: float) -> void:
+	if tgt.beam_lit > 0.0:
+		return            # a searchlight has her: no need of star shell
 	if Data.WEATHER[B.weather].night and R < 6500.0 and s.T.L > 60.0 and s.fire:
 		s.star_cd -= 0.5
 		if s.star_cd <= 0.0:
@@ -679,8 +774,20 @@ func battle_line(s: Ship, tgt: Ship, R: float) -> float:
 		band *= 0.6
 	elif adv <= 0.7:
 		band *= 1.15
+	# at night a ship without good radar cannot hit what she cannot see: she closes until her
+	# lookouts and searchlights tell instead of trading blind salvos at long range
+	var dash := false
+	if Data.WEATHER[B.weather].night and s.T.radar < 5000.0 and s.light_n > 0:
+		var near_k := Searchlights.reach(s) * 0.85 / maxf(1.0, mr)
+		if band.y > near_k:
+			band = Vector2(near_k * 0.65, near_k)
+			dash = R > mr * near_k
 	var to_t := s.bearing_to(tgt.x, tgt.z)
 	s.tele = 5
+	if dash:
+		s.ai_state = "closing to light her up"
+		s.tele = 6
+		return to_t + s.side * deg_to_rad(15.0)
 	if R > mr * band.y:
 		s.ai_state = "closing the range"
 		return to_t + s.side * deg_to_rad(35.0)

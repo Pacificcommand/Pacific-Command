@@ -28,6 +28,7 @@ const TYPES := {
 		"modules": [["Bridge", "bridge", 24.0, 6.0], ["Director", "director", 24.0, 3.0], ["Forward boilers", "engine", 8.0, 6.0], ["Aft boilers", "engine", -10.0, 6.0], ["Engine rooms", "engine", -2.0, 6.0], ["Steering", "steering", -88.0, 4.0], ["Forward magazine", "magazine", 54.0, 6.0], ["Aft magazine", "magazine", -52.0, 6.0], ["Aviation gasoline", "fuel", -72.0, 3.0]],
 		"models": {"m21": "res://assets/models/cleveland.glb", "m22": "res://assets/models/cleveland_m22.glb"},
 		"role": "warship",
+		"lights": [[0.0, 10.2, 6.4], [0.0, 10.2, -6.4]],
 	},
 	"mahan": {
 		"name": "Mahan class",
@@ -518,6 +519,7 @@ const TYPES := {
 		"modules": [["Bridge", "bridge", 28.0, 4.0], ["Director", "director", 27.0, 2.0], ["Forward boilers", "engine", 6.0, 4.0], ["Aft engines", "engine", -9.0, 4.0], ["Steering", "steering", -54.2, 3.0], ["Forward magazine", "magazine", 35.52, 4.0], ["Aft magazine", "magazine", -41.44, 4.0]],
 		"models": {"m21": "res://assets/models/fubuki.glb", "m22": "res://assets/models/fubuki.glb"},
 		"role": "warship",
+		"lights": [[2.0, 8.4, 0.0]],
 	},
 	"akizuki": {
 		"name": "Akizuki class",
@@ -546,6 +548,7 @@ const TYPES := {
 		"modules": [["Bridge", "bridge", 26.0, 4.5], ["Director", "director", 25.0, 2.25], ["Forward boilers", "engine", 6.0, 4.5], ["Aft engines", "engine", -9.0, 4.5], ["Steering", "steering", -62.099999999999994, 3.375], ["Forward magazine", "magazine", 40.26, 4.5], ["Aft magazine", "magazine", -46.96999999999999, 4.5]],
 		"models": {"m21": "res://assets/models/akizuki.glb", "m22": "res://assets/models/akizuki.glb"},
 		"role": "warship",
+		"lights": [[-14.0, 8.799999999999999, 0.0]],
 	},
 	"nagara": {
 		"name": "Nagara class",
@@ -572,6 +575,7 @@ const TYPES := {
 		"modules": [["Bridge", "bridge", 42.0, 5.0], ["Director", "director", 41.0, 2.5], ["Forward boilers", "engine", 20.0, 5.0], ["Aft boilers", "engine", 4.0, 5.0], ["Engine rooms", "engine", -16.0, 5.0], ["Steering", "steering", -76.05, 3.75], ["Forward magazine", "magazine", 48.629999999999995, 5.0], ["Aft magazine", "magazine", -56.73499999999999, 5.0], ["Aviation gasoline", "fuel", 44.0, 2.0]],
 		"models": {"m21": "res://assets/models/nagara.glb", "m22": "res://assets/models/nagara.glb"},
 		"role": "warship",
+		"lights": [[8.0, 8.799999999999999, 0.0]],
 	},
 	"myoko": {
 		"name": "Myoko class",
@@ -599,6 +603,7 @@ const TYPES := {
 		"modules": [["Bridge", "bridge", 34.0, 6.0], ["Director", "director", 33.0, 3.0], ["Forward boilers", "engine", 16.0, 6.0], ["Aft boilers", "engine", -4.0, 6.0], ["Engine rooms", "engine", -22.0, 6.0], ["Steering", "steering", -96.9, 4.5], ["Forward magazine", "magazine", 61.14, 6.0], ["Aft magazine", "magazine", -71.33, 6.0], ["Aviation gasoline", "fuel", -36.0, 3.0]],
 		"models": {"m21": "res://assets/models/myoko.glb", "m22": "res://assets/models/myoko.glb"},
 		"role": "warship",
+		"lights": [[19.0, 10.2, 5.0], [19.0, 10.2, -5.0]],
 	},
 	"takao": {
 		"name": "Takao class",
@@ -626,6 +631,7 @@ const TYPES := {
 		"modules": [["Bridge", "bridge", 36.0, 6.0], ["Director", "director", 35.0, 3.0], ["Forward boilers", "engine", 16.0, 6.0], ["Aft boilers", "engine", -4.0, 6.0], ["Engine rooms", "engine", -22.0, 6.0], ["Steering", "steering", -96.9, 4.5], ["Forward magazine", "magazine", 61.14, 6.0], ["Aft magazine", "magazine", -71.33, 6.0], ["Aviation gasoline", "fuel", -36.0, 3.0]],
 		"models": {"m21": "res://assets/models/takao.glb", "m22": "res://assets/models/takao.glb"},
 		"role": "warship",
+		"lights": [[19.0, 10.2, 5.0], [19.0, 10.2, -5.0]],
 	},
 	"mogami": {
 		"name": "Mogami class",
@@ -653,6 +659,7 @@ const TYPES := {
 		"modules": [["Bridge", "bridge", 34.0, 6.0], ["Director", "director", 33.0, 3.0], ["Forward boilers", "engine", 12.0, 6.0], ["Aft boilers", "engine", 6.0, 6.0], ["Engine rooms", "engine", -22.0, 6.0], ["Steering", "steering", -95.3, 4.5], ["Forward magazine", "magazine", 60.17999999999999, 6.0], ["Aft magazine", "magazine", -70.21, 6.0], ["Aviation gasoline", "fuel", -36.0, 3.0]],
 		"models": {"m21": "res://assets/models/mogami.glb", "m22": "res://assets/models/mogami.glb"},
 		"role": "warship",
+		"lights": [[15.0, 10.2, 5.0], [15.0, 10.2, -5.0]],
 	},
 	"tone": {
 		"name": "Tone class",
@@ -681,6 +688,7 @@ const TYPES := {
 		"modules": [["Bridge", "bridge", 16.0, 6.0], ["Director", "director", 15.0, 3.0], ["Forward boilers", "engine", 4.0, 6.0], ["Aft boilers", "engine", -8.0, 6.0], ["Engine rooms", "engine", -20.0, 6.0], ["Steering", "steering", -95.8, 4.5], ["Forward magazine", "magazine", 60.48, 6.0], ["Aft magazine", "magazine", 20.16, 6.0], ["Aviation gasoline", "fuel", -40.0, 3.0]],
 		"models": {"m21": "res://assets/models/tone.glb", "m22": "res://assets/models/tone.glb"},
 		"role": "warship",
+		"lights": [[2.0, 10.2, 5.4], [2.0, 10.2, -5.4]],
 	},
 	"kongo": {
 		"name": "Kongo class",
@@ -816,6 +824,7 @@ const TYPES := {
 		"modules": [["Bridge", "bridge", 20.0, 14.0], ["Director", "director", 19.0, 7.0], ["Forward boilers", "engine", 6.0, 14.0], ["Aft boilers", "engine", -10.0, 14.0], ["Engine rooms", "engine", -30.0, 14.0], ["Steering", "steering", -126.5, 10.5], ["Forward magazine", "magazine", 73.64, 14.0], ["Aft magazine", "magazine", -78.89999999999999, 14.0], ["Aviation gasoline", "fuel", -100.0, 3.0]],
 		"models": {"m21": "res://assets/models/yamato.glb", "m22": "res://assets/models/yamato.glb"},
 		"role": "warship",
+		"lights": [[-6.0, 14.2, 6.0], [-6.0, 14.2, -6.0]],
 	},
 	"akagi": {
 		"name": "Akagi",

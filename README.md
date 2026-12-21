@@ -90,6 +90,7 @@ transport), hold their fire on torpedo approaches and make smoke as they withdra
 | T | Torpedo aim (tubes reload on a cooldown after a spread: about 2 min for destroyers and cruisers, 1½ for Japanese destroyers, 1 min for PT boats and submarines, faster with a good crew): lanes follow the mouse, a lead marker shows where to aim, click to fire (T or Esc to cancel) |
 | Z | Lay a smoke screen |
 | I | Fire a star shell over the target (night and fog): everything under it is lit for half a minute |
+| U | Searchlights on / off (night). The beam follows your target, or the mouse when you have no target. A ship in the beam is seen by all your ships and is much easier to hit, but everyone can see your lights too |
 | V | Follow salvos on / off |
 | C | Camera on the enemy target / back on your own ship |
 | Space | Tactical pause |
@@ -171,7 +172,7 @@ All keys can be changed in Settings › Controls.
 - Torpedoes (Mark 15 vs. Type 93 Long Lance), duds, wake warnings.
 - Module damage, holes and flooding, list and trim, fires, crew losses lowering
   efficiency, rare magazine explosions (setting: Historical / Reduced / Off).
-- Weather: clear, overcast, fog, night (star shells, gun flashes, radar).
+- Weather: clear, overcast, fog, night (star shells, searchlights, gun flashes, radar).
 - Survivors: when a friendly ship goes down her crew takes to rafts; come alongside slowly
   to take them aboard and they fill the gaps in your own crew. Your consorts keep station
   on you while cruising and fight independently under their senior ship once the action
@@ -185,6 +186,12 @@ All keys can be changed in Settings › Controls.
   7,000, a cruiser 10-11,000, a battleship 14,000), so small ships see first. By day, firing
   gives a ship away out to the range of her guns for 20 seconds. A contact that slips away
   leaves a fading "lost" marker where she was last seen.
+- Searchlights in night battles. Japanese cruisers and battleships open theirs on you when
+  they get close (as at Savo and Guadalcanal); their destroyers wait until they have nothing
+  left to hide. In the beam you are seen by all of them, easier to hit, and your lookouts are
+  dazzled: shoot the lamps out, make smoke, run into rain or turn away. The ship showing the
+  light gives herself away and draws fire. Japanese ships shelled out of the dark now run for
+  the gun flashes instead of plodding on, and radar-only gunfire at night is poor at long range.
 - Rain squalls drift across overcast and night battles (now and then on a clear day). Inside
   one, lookouts on both sides see only a short way; the plot outlines them when zoomed out and
   the detection plate says when you are in one. Radar sees through rain, so a squall hides you

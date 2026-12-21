@@ -7,7 +7,7 @@ signal graphics_changed
 const CFG := "user://settings.cfg"
 const SAVE_DIR := "user://saves"
 const SLOTS := 5
-const VERSION := "0.31"
+const VERSION := "0.32"
 
 ## Graphics and sound settings with their defaults.
 var settings := {
@@ -27,7 +27,7 @@ const ACTIONS := [
 	["tele_up", "Engines up", KEY_W], ["tele_down", "Engines down", KEY_S],
 	["rudder_left", "Rudder left", KEY_A], ["rudder_right", "Rudder right", KEY_D], ["rudder_center", "Rudder amidships", KEY_Q],
 	["fire", "Open / cease fire", KEY_F], ["aim_mode", "Crew / manual aim", KEY_M], ["torpedo", "Torpedo aim", KEY_T],
-	["smoke", "Lay smoke", KEY_Z], ["star", "Fire a star shell", KEY_I], ["next_target", "Next target", KEY_TAB],
+	["smoke", "Lay smoke", KEY_Z], ["star", "Fire a star shell", KEY_I], ["light", "Searchlights on / off (night)", KEY_U], ["next_target", "Next target", KEY_TAB],
 	["follow", "Follow salvos", KEY_V], ["camera", "Camera: own ship / target", KEY_C], ["recenter", "Lock camera back on", KEY_HOME],
 	["rotate_left", "Turn camera left", KEY_COMMA], ["rotate_right", "Turn camera right", KEY_PERIOD], ["cam_reset", "Camera: straight down, north up", KEY_R],
 	["cinematic", "Cinematic camera (beside the ship)", KEY_B],

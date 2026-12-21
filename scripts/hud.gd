@@ -34,6 +34,7 @@ var air_rows := {}             # squadron id -> its row's controls
 var _air_key := ""
 var air_pick = null            # a squadron waiting for the player to click its target
 var sub_row: HBoxContainer
+var night_row: HBoxContainer
 var support_row: HBoxContainer
 var mission_row: HBoxContainer
 var cond_row: HBoxContainer
@@ -353,7 +354,12 @@ func _build_plates() -> void:
 	btn.torp = _button("Torpedo aim (T)", func(): B.fire_torpedoes(), true)
 	btn.smoke = _button("Lay smoke (Z)", func(): B.toggle_smoke(), true)
 	btn.star = _button("Star shell (I)", func(): B.order_star())
-	fv.add_child(_row([btn.fire, btn.torp, btn.smoke, btn.star]))
+	fv.add_child(_row([btn.fire, btn.torp, btn.smoke]))
+	# lights for a night action: star shells and searchlights
+	btn.light = _button("Searchlights (U)", func(): B.toggle_light(), true)
+	lbl.light = _label("", 11, C_MUTED)
+	night_row = _row([_caps("Night"), btn.star, btn.light, lbl.light])
+	fv.add_child(night_row)
 	# submarines: depth; escorts: depth charges and hedgehog
 	sub_row = _row([_caps("Depth"), _seg("depth", [[0, "Surfaced"], [1, "Periscope"], [2, "Deep"]], func(v): B.order_depth(v))])
 	lbl.battery = _label("Battery 100%", 12, C_MUTED)
@@ -747,6 +753,14 @@ func refresh() -> void:
 	btn.fire.text = "Click to fire" if B.aim_mode == "manual" else ("Cease fire (F)" if p.fire else "Open fire (F)")
 	btn.fire.set_pressed_no_signal(p.fire and B.aim_mode != "manual")
 	btn.smoke.set_pressed_no_signal(p.smoke_on)
+	var is_night: bool = Data.WEATHER[B.weather].night
+	night_row.visible = is_night or B.weather == "fog"
+	var lamps0 := Searchlights.count(p.T)
+	btn.light.visible = is_night and lamps0 > 0
+	lbl.light.visible = btn.light.visible
+	if btn.light.visible:
+		btn.light.set_pressed_no_signal(p.light_on)
+		lbl.light.text = "shot out" if p.light_n <= 0 else "%d of %d · %s" % [p.light_n, lamps0, U.yards(Searchlights.reach(p))]
 	btn.torp.set_pressed_no_signal(B.torp_aim)
 	overlay.queue_redraw()
 
@@ -866,6 +880,14 @@ func _refresh_detection(p: Ship, W: Dictionary) -> void:
 	lbl.detected.text = ("DETECTED" if det else "Not detected") + why
 	lbl.detected.add_theme_color_override("font_color", C_RED if det else C_GREEN)
 	lbl.det_conceal.text = "%s by sea%s" % [U.yards(cc[0]), (" · %s firing" % U.yards(cc[1])) if cc[1] > cc[0] * 1.05 else ""]
+	if p.light_on:
+		why = " · our searchlights are on"
+		lbl.detected.text = ("DETECTED" if det else "Not detected") + why
+	if p.beam_lit > 0.0:
+		lbl.detected.text = "IN AN ENEMY SEARCHLIGHT" + why
+		lbl.detected.add_theme_color_override("font_color", C_RED)
+	if p.light_on:
+		lbl.det_conceal.text = "searchlights seen to %s" % U.yards(cc[0])
 	if B.in_rain:
 		lbl.det_conceal.text += " · in a rain squall"
 	var eye: float = W.vis * (p.T.night_eye if W.night else 1.0)
@@ -1215,6 +1237,10 @@ func _draw_overlay() -> void:
 		var info := "%s · %s" % [name_txt, U.yards(p.range_to(s))]
 		if not s.alive:
 			info = "%s · sinking" % s.ship_name
+		elif s.light_on:
+			info += " · searchlight on"
+		elif s.beam_lit > 0.0:
+			info += " · lit up"
 		if on:
 			var half := maxf(10.0, s.T.L * 0.5 * px_per_m + 6.0)
 			_bracket(sp, half, col, is_t)
@@ -1546,6 +1572,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif Game.pressed(e, "strike"): B.order_strike()
 		elif Game.pressed(e, "air_panel"): toggle_air_panel()
 		elif Game.pressed(e, "star"): B.order_star()
+		elif Game.pressed(e, "light"): B.toggle_light()
 		elif Game.pressed(e, "dive"): B.order_depth(p.depth + 1)
 		elif Game.pressed(e, "surface"): B.order_depth(p.depth - 1)
 		elif Game.pressed(e, "charges"): B.order_charges()

@@ -36,6 +36,10 @@ for name, d in specs.DATA.items():
     m22 = name + '_m22' if (sp.get('nation') == 'us' and not sp.get('sub')) else name
     d['models'] = {'m21': 'res://assets/models/%s.glb' % name, 'm22': 'res://assets/models/%s.glb' % m22}
     d.setdefault('role', 'warship')
+    # where the model's searchlights stand (scripts/searchlights.gd puts the beams there)
+    lights = [[float(q[1]), float(q[2]) + 1.2, float(q[3])] for q in sp.get('parts', []) if q[0] == 'searchlight']
+    if lights:
+        d['lights'] = lights
     lines.append('\t"%s": {' % name)
     for k, v in d.items():
         lines.append('\t\t"%s": %s,' % (k, gd(v)))

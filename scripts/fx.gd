@@ -7,7 +7,9 @@ extends Node3D
 enum { FOAM, OIL, SMOKE, SPLASH, DEBRIS, FIRE, FLASH }
 const CAP := 12000
 const FOAM_MAX := 5000          # wakes and splashes on the water; the rest of the budget is smoke and fire
+const OIL_MAX := 1800           # oil slicks from sunk and leaking ships
 var foam_n := 0
+var oil_n := 0
 var _frame := 0
 const FLOATS := 20   # per instance: 12 transform + 4 color + 4 custom
 
@@ -136,6 +138,7 @@ func set_lit(v: float) -> void:
 func clear() -> void:
 	n = 0
 	foam_n = 0
+	oil_n = 0
 	for c in get_children():
 		if c.is_in_group("pyro"):
 			c.queue_free()
@@ -151,19 +154,23 @@ func add(k: int, x: float, y: float, z: float, pvx: float, pvz: float, pvy: floa
 	if k == FOAM:
 		if foam_n >= FOAM_MAX:
 			return
-		foam_n += 1
+	elif k == OIL and oil_n >= OIL_MAX:
+		return
 	if n >= CAP:
-		if k == FOAM:
+		if k == FOAM or k == OIL:
 			return
-		if foam_n > 0:
-			_remove_oldest(mini(200, foam_n))
+		_make_room()
 		if n >= CAP:
-			# nothing left to make room with: the oldest-fading smoke gives way, or this puff is skipped
+			# nothing to make room with: this puff is skipped, or some smoke gives way to a flash or splash
 			if k == SMOKE or k == DEBRIS:
 				return
 			_kill(randi() % n)
 	var i := n
 	n += 1
+	if k == FOAM:
+		foam_n += 1
+	elif k == OIL:
+		oil_n += 1
 	kind[i] = k
 	px[i] = x; py[i] = y; pz[i] = z
 	vx[i] = pvx; vy[i] = pvy; vz[i] = pvz
@@ -175,21 +182,21 @@ func add(k: int, x: float, y: float, z: float, pvx: float, pvz: float, pvy: floa
 	top[i] = ptop
 
 
-func _remove_oldest(count: int) -> void:
-	# drop foam first (it is the most plentiful)
-	var removed := 0
-	var i := 0
-	while i < n and removed < count:
-		if kind[i] == FOAM:
+## The budget is full: make room by dropping one bit of foam or oil, found by looking at a few
+## particles at random (a full search on every new puff made long battles crawl).
+func _make_room() -> void:
+	for tries in 8:
+		var i := randi() % n
+		if kind[i] == FOAM or kind[i] == OIL:
 			_kill(i)
-			removed += 1
-		else:
-			i += 1
+			return
 
 
 func _kill(i: int) -> void:
 	if kind[i] == FOAM:
 		foam_n -= 1
+	elif kind[i] == OIL:
+		oil_n -= 1
 	n -= 1
 	if i == n:
 		return
