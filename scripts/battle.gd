@@ -66,6 +66,11 @@ var terrain: Terrain
 var squalls: Squalls           # rain squalls (scripts/squalls.gd)
 var lights: Searchlights       # night searchlights (scripts/searchlights.gd)
 var in_rain := false           # the player is inside a squall
+var inshore_said := false      # the player is close under the land (called once)
+var inshore_t := -999.0
+var was_holding := false       # the player held the target at the last visibility pass
+var held_tgt: Ship = null
+var island_lost_t := -999.0
 var rain_said := -99.0
 var support: Array = []        # support ship types bought with reputation for this battle
 var tally := {}                # what the player's ship and officers did, for the career (see Career.apply_battle)
@@ -177,6 +182,31 @@ func _test_args() -> void:
 				if s.team != player.team:
 					s.x -= sin(b) * shift
 					s.z += cos(b) * shift
+	if _test.has("meet"):
+		# the other way round: our ships slide in towards the nearest enemy until it is this far
+		# off (for scenes where the enemy must stay where it is, e.g. barges under the coast)
+		var nearm: Ship = null
+		for s in ships:
+			if s.team != player.team and (nearm == null or player.range_to(s) < player.range_to(nearm)):
+				nearm = s
+		if nearm != null:
+			var bm := player.bearing_to(nearm.x, nearm.z)
+			var sm := player.range_to(nearm) - float(_test.meet)
+			# never on to the reef: stop short where the whole group has deep water
+			while sm > 0.0:
+				var wet := true
+				for s in ships:
+					if s.team == player.team and terrain.height_at(s.x + sin(bm) * sm, s.z - cos(bm) * sm) > -8.0:
+						wet = false
+				if wet:
+					break
+				sm -= 100.0
+			sm = maxf(sm, 0.0)
+			for s in ships:
+				if s.team == player.team and not s.T.get("ground", false):
+					s.x += sin(bm) * sm
+					s.z -= cos(bm) * sm
+					s.h = bm
 	if _test.has("start"):
 		hud.brief.visible = false
 		begin()
@@ -335,6 +365,8 @@ func _test_args() -> void:
 				var line := "t=%d " % t
 				for hs in ships:
 					line += "| %s %s R=%d crew=%d fl=%d %s " % [hs.ship_name, hs.ai_state, int(player.range_to(hs)), hs.crew, int(hs.flood), "" if hs.alive else ("ESC" if hs.escaped else "SUNK")]
+					if not terrain.islands.is_empty() and hs != player and hs.alive:
+						line += "shore=%d rdr=%.2f %s%s " % [int(terrain.shore_dist(hs.x, hs.z)), radar_clutter(hs), "S" if player.vis.get(hs.ship_name, false) else "-", "R" if player.radar.get(hs.ship_name, false) else "-"]
 				print(line)
 		var fs0 := focus_ship()
 		camst.x = fs0.x; camst.z = fs0.z
@@ -642,14 +674,35 @@ func _setup_pt_section(name0: String) -> void:
 		f.side = -1.0 if i == 0 else 1.0
 
 
+## Solomons coasts the barge traffic crept along (New Georgia, Guadalcanal, Bougainville).
+const BARGE_ISLANDS := ["munda", "tulagi", "bougainville"]
+
 func _setup_barges() -> void:
 	_setup_pt_section("PT-131")
-	# a column of Daihatsu barges crossing from east to west, two of them gun barges
+	# a column of Daihatsu barges creeping along a real coast, two of them gun barges
 	var brg := deg_to_rad(40.0 + randf_range(-15.0, 15.0))
 	var dist := randf_range(4200.0, 5200.0)
 	var cx := sin(brg) * dist
 	var cz := -cos(brg) * dist
 	var ch := deg_to_rad(265.0 + randf_range(-10.0, 10.0))
+	var hug := 0.0
+	var where := ""
+	var iid: String = String(_test.get("island", BARGE_ISLANDS[randi() % BARGE_ISLANDS.size()]))
+	if not _test.has("opensea") and IslandMaps.MAPS.has(iid):
+		var fr := Missions.island_frame(iid, 6500.0)
+		terrain.setup([{"map": iid, "x": fr.cx, "z": fr.cz}])
+		var spot := _coast_spot(fr.h, 4000.0, 6000.0)
+		if spot.is_empty():
+			terrain.setup([])
+		else:
+			cx = spot.x; cz = spot.z; ch = spot.h
+			hug = BARGE_HUG
+			where = String(fr.meta.name)
+			player.h = U.bearing(0, 0, cx, cz) - deg_to_rad(20.0)
+			for s in ships:
+				if s != player:
+					var w := player.to_world_xz(s.station.x, s.station.y)
+					s.x = w.x; s.z = w.y; s.h = player.h
 	var f := U.fwd(ch)
 	var kinds := ["daihatsu_gun", "daihatsu", "daihatsu", "daihatsu", "daihatsu", "daihatsu_gun"]
 	for i in kinds.size():
@@ -663,9 +716,47 @@ func _setup_barges() -> void:
 		b.tele = 2
 		b.dest_dist = 9000.0
 		b.side = 1.0 if i % 2 == 0 else -1.0
+		b.hug = hug
 	report = {"x": cx + randf_range(-500, 500), "z": cz + randf_range(-500, 500), "h": ch, "v": 7.0 * Data.KN, "r": 1500.0, "t": 0.0, "active": true}
 	brief = {"title": "Barge hunt", "threat": "Low to moderate (gun barges in the column)",
-		"text": "A coastwatcher reports a string of enemy landing barges bearing %s, about %s away, creeping along the coast on course %s at about 7 knots with supplies for the garrison.\n\nYou lead a section of three Elco PT boats: you in %s, with PT-132 and PT-133 following. Your torpedoes run too deep for barges, so this is a gun fight: close in quietly, then rake them with 40 mm, 37 mm, 20 mm and .50 calibre fire. Watch the gun barges, they shoot back. Sink the supply barges before they reach the beach." % [U.deg3(U.bearing(0, 0, report.x, report.z)), U.yards(U.hyp(report.x, report.z)), U.deg3(ch), player.ship_name]}
+		"text": ("Off %s. " % where if where != "" else "") + "A coastwatcher reports a string of enemy landing barges bearing %s, about %s away, creeping along the coast on course %s at about 7 knots with supplies for the garrison.\n\nYou lead a section of three Elco PT boats: you in %s, with PT-132 and PT-133 following. Your torpedoes run too deep for barges, so this is a gun fight: close in quietly, then rake them with 40 mm, 37 mm, 20 mm and .50 calibre fire. Watch the gun barges, they shoot back. Sink the supply barges before they reach the beach." % [U.deg3(U.bearing(0, 0, report.x, report.z)), U.yards(U.hyp(report.x, report.z)), U.deg3(ch), player.ship_name]
+			+ ("\n\nThey keep close under the land, where our radar loses them in the echo off the coast. Use your eyes, and look along the shoreline." if hug > 0.0 else "")}
+
+
+const BARGE_HUG := 350.0   # barges creep this far off the beach
+
+## A place in the water BARGE_HUG-ish off the coast, between r0 and r1 from us and roughly ahead
+## (bearing `ahead`), with the coast's line there as the course: {x, z, h}, or {} if none.
+func _coast_spot(ahead: float, r0: float, r1: float) -> Dictionary:
+	var best := {}
+	var best_score := 1e9
+	for i in 72:
+		var b := ahead + deg_to_rad(-110.0 + i * (220.0 / 71.0))
+		for r in [r0, (r0 + r1) * 0.5, r1]:
+			var x: float = sin(b) * r
+			var z: float = -cos(b) * r
+			var d := terrain.shore_dist(x, z)
+			if d < 200.0 or d > 700.0 or terrain.height_at(x, z) > -3.0:
+				continue
+			# the coast's line here, and enough clear sea along it for the run
+			var e := 300.0
+			var gx := terrain.shore_dist(x + e, z) - terrain.shore_dist(x - e, z)
+			var gz := terrain.shore_dist(x, z + e) - terrain.shore_dist(x, z - e)
+			if absf(gx) + absf(gz) < 1.0:
+				continue
+			var h := atan2(gx, -gz) + PI / 2.0 * (1.0 if randf() < 0.5 else -1.0)
+			var fv := U.fwd(h)
+			var ok := true
+			for k in [-700.0, 400.0, 900.0]:
+				if terrain.height_at(x + fv.x * k, z + fv.y * k) > -1.5:
+					ok = false
+			if not ok:
+				continue
+			var score := absf(d - BARGE_HUG) + absf(U.ang_d(ahead, b)) * 300.0 + randf() * 400.0
+			if score < best_score:
+				best_score = score
+				best = {"x": x, "z": z, "h": h}
+	return best
 
 
 func _setup_convoy() -> void:
@@ -1676,7 +1767,50 @@ func can_see(obs: Ship, tgt: Ship) -> bool:
 		return d < minf(W.vis * tgt.T.get("size_vis", 1.0), 5500.0) * squalls.sight(obs.x, obs.z, tgt.x, tgt.z) and los_clear(obs.x, obs.z, tgt.x, tgt.z)
 	if d > detect_range(obs, tgt) * squalls.sight(obs.x, obs.z, tgt.x, tgt.z):
 		return false
-	return los_clear(obs.x, obs.z, tgt.x, tgt.z)
+	return los_clear(obs.x, obs.z, tgt.x, tgt.z) and not land_hides(obs, tgt)
+
+
+# ---------- the land: islands hide ships, and the coast hides small craft from radar ----------
+
+const MAST_H := 6.0          # land this high always hides a ship ...
+const MAST_PER_SIZE := 10.0  # ... plus this much per unit of size_vis (DD 16 m, CL 20 m, BB 26 m)
+const CLUTTER_R := 1200.0    # within this of the shore the land's echo swamps a ship's on the scope
+const SHORE_DARK := 0.3      # at night a ship close under the land is lost against it (eye range x 1 - this)
+var _ridges := {}            # sight-line cache for this visibility pass: "id:id" -> highest ground
+
+## Is there land on the line between two ships taller than the bigger one's masts? Works ashore
+## (batteries, airfields) stand on the land and are never hidden by it.
+func land_hides(a: Ship, b: Ship) -> bool:
+	if terrain.islands.is_empty() or a.T.get("ground", false) or b.T.get("ground", false):
+		return false
+	var ia := a.get_instance_id()
+	var ib := b.get_instance_id()
+	var key := "%d:%d" % ([ia, ib] if ia < ib else [ib, ia])
+	var top: float
+	if _ridges.has(key):
+		top = _ridges[key]
+	else:
+		top = terrain.ridge(a.x, a.z, b.x, b.z)
+		_ridges[key] = top
+	return top > MAST_H + MAST_PER_SIZE * maxf(a.T.get("size_vis", 1.0), b.T.get("size_vis", 1.0))
+
+
+## 0..1: how close in under the land a ship lies (1 = on the beach, 0 = CLUTTER_R or more out).
+func inshore(s: Ship) -> float:
+	if terrain.islands.is_empty() or s.T.get("ground", false):
+		return 0.0
+	return clampf(1.0 - terrain.shore_dist(s.x, s.z) / CLUTTER_R, 0.0, 1.0)
+
+
+## Radar range against a ship close inshore, as a fraction of the open-sea figure: a PT boat or a
+## barge under the coast is nearly lost in the land echo (x0.15 on the beach), a destroyer
+## partly (x0.55), a battleship or carrier stands out (x0.85).
+func radar_clutter(s: Ship) -> float:
+	var f := inshore(s)
+	if f <= 0.0:
+		return 1.0
+	var k_min: float = clampf(0.15 + 0.4 * (s.T.get("size_vis", 1.0) - 0.5) / 0.5, 0.15, 0.85)
+	return lerpf(1.0, k_min, f)
 
 
 ## How far `obs` can see `tgt` right now: the weather's visibility, the target's size (small,
@@ -1692,6 +1826,8 @@ func detect_range(obs: Ship, tgt: Ship) -> float:
 		fire += f.int
 	if obs.beam_lit > 0.0 and not tgt.light_on:
 		rng *= Searchlights.DAZZLE   # lookouts blinded by the glare
+	if W.night and not tgt.light_on:
+		rng *= 1.0 - SHORE_DARK * inshore(tgt)   # a dark hull against a dark coast
 	if tgt.T.get("ground", false) and not W.night and weather != "fog":
 		# works on shore are on the chart and stand against the land: seen from well out by day
 		rng = maxf(rng, W.vis * 1.6)
@@ -1814,6 +1950,10 @@ func detected(s: Ship) -> bool:
 
 
 func update_visibility() -> void:
+	_ridges.clear()
+	var clutter := {}
+	for b in ships:
+		clutter[b] = radar_clutter(b)
 	for a in ships:
 		for b in ships:
 			if a.team == b.team or (not b.alive and b.sink > 12.0) or b.escaped:
@@ -1822,7 +1962,8 @@ func update_visibility() -> void:
 			var rr: float = a.T.radar * (0.55 + 0.45 * b.T.get("size_vis", 1.0))
 			if squalls.depth_at(b.x, b.z) > 0.3:
 				rr *= Squalls.RADAR_CLUTTER   # rain clutter on the scope
-			a.radar[b.ship_name] = a.alive and a.T.radar > 0.0 and a.mod_health("director") > 0.0 and a.range_to(b) < rr and not b.submerged() and not (a.submerged() and a.depth == 2)
+			rr *= clutter[b]                  # land clutter close inshore
+			a.radar[b.ship_name] = a.alive and a.T.radar > 0.0 and a.mod_health("director") > 0.0 and a.range_to(b) < rr and not b.submerged() and not (a.submerged() and a.depth == 2) and not land_hides(a, b)
 	# ships share contacts by radio (TBS), so a target one ship sees can be engaged by its consorts
 	for a in ships:
 		if not a.alive:
@@ -1863,6 +2004,25 @@ func update_visibility() -> void:
 			if t - rain_said > 40.0:
 				rain_said = t
 				say("Out of the squall.")
+	# close under the land, where radar loses us in the echo off the coast
+	if p.alive and started and not terrain.islands.is_empty():
+		var ins := inshore(p)
+		if not inshore_said and ins > 0.5:
+			inshore_said = true
+			if t - inshore_t > 60.0:
+				inshore_t = t
+				say("Close under the land. Their radar will have trouble holding us here (%d%% of its range)." % int(round(radar_clutter(p) * 100.0)), "good")
+		elif inshore_said and ins < 0.15:
+			inshore_said = false
+		# the target slips behind an island
+		var tg: Ship = p.target
+		if tg != null and tg.alive and tg.team != p.team:
+			var held := p.contact(tg)
+			if was_holding and held_tgt == tg and not held and land_hides(p, tg) and t - island_lost_t > 30.0:
+				island_lost_t = t
+				say("Lost %s behind the land." % (tg.ship_name if tg.spotted_once else "the target"), "bad")
+			was_holding = held
+			held_tgt = tg
 	# a change is called only once it has held for a while (not every flicker at the edge);
 	# the first sighting is called at once
 	if det != det_pending:

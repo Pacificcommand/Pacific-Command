@@ -87,6 +87,129 @@ func is_land(x: float, z: float) -> bool:
 
 
 # =====================================================================
+# sight lines and the coast, for lookouts and radar (a coarse grid per baked island)
+# =====================================================================
+
+const COARSE := 4            # map pixels per coarse cell (1024 px -> 256 cells, 40-220 m)
+const SHORE_CAP := 4000.0    # shore_dist() reports no more than this (metres)
+
+## The highest ground on the straight line from a to b, leaving out `skip` metres at each end
+## (a ship lying close under a headland is not hidden by the beach she is off). -60 = all sea.
+## Used for sight lines: land taller than a ship's masts hides her from eyes and radar.
+func ridge(ax: float, az: float, bx: float, bz: float, skip := 120.0) -> float:
+	var best := -60.0
+	var L := U.hyp(bx - ax, bz - az)
+	if L < skip * 2.0 + 1.0:
+		return best
+	for m in _maps:
+		var half: float = m.half
+		# quick out: the line's box misses the island's window
+		if maxf(ax, bx) < m.x - half or minf(ax, bx) > m.x + half or maxf(az, bz) < m.z - half or minf(az, bz) > m.z + half:
+			continue
+		var cs: float = m.cs
+		var g: int = m.g
+		var steps := int(ceil((L - skip * 2.0) / (cs * 0.7)))
+		var hm: PackedFloat32Array = m.hmax
+		for i in steps + 1:
+			var k: float = (skip + (L - skip * 2.0) * float(i) / maxf(1.0, float(steps))) / L
+			var cx := int(floor((lerpf(ax, bx, k) - m.x + half) / cs))
+			var cz := int(floor((lerpf(az, bz, k) - m.z + half) / cs))
+			if cx < 0 or cz < 0 or cx >= g or cz >= g:
+				continue
+			best = maxf(best, hm[cz * g + cx])
+	for isl in islands:
+		if isl.has("map"):
+			continue
+		# old round islands: the line's nearest pass to the centre
+		var dx := bx - ax
+		var dz := bz - az
+		var tt := clampf(((isl.x - ax) * dx + (isl.z - az) * dz) / maxf(L * L, 1.0), skip / L, 1.0 - skip / L)
+		var d: float = U.hyp(isl.x - (ax + dx * tt), isl.z - (az + dz * tt))
+		if d < isl.r:
+			best = maxf(best, float(isl.h) * (1.0 - d / isl.r))
+	return best
+
+
+## Metres from (x, z) to the nearest land (0 on land), at most SHORE_CAP. Radar sees a small
+## boat lying close under the shore badly: her echo is lost in the echo from the land.
+func shore_dist(x: float, z: float) -> float:
+	var best := SHORE_CAP
+	for m in _maps:
+		var half: float = m.half
+		var lx: float = x - m.x + half
+		var lz: float = z - m.z + half
+		if lx < 0.0 or lz < 0.0 or lx >= half * 2.0 or lz >= half * 2.0:
+			continue
+		var g: int = m.g
+		var cx := clampi(int(lx / m.cs), 0, g - 1)
+		var cz := clampi(int(lz / m.cs), 0, g - 1)
+		best = minf(best, m.sdist[cz * g + cx])
+	for isl in islands:
+		if isl.has("map"):
+			continue
+		best = minf(best, maxf(0.0, U.hyp(x - isl.x, z - isl.z) - float(isl.r)))
+	return best
+
+
+## Builds a baked island's coarse grid: the highest ground in each cell (hmax) and each cell's
+## distance to the nearest land cell (sdist, a two-pass chamfer).
+func _coarse(m: Dictionary) -> void:
+	var n: int = m.n
+	var g: int = n / COARSE
+	var cs: float = m.px * COARSE
+	var hh: PackedFloat32Array = m.h
+	var hm := PackedFloat32Array()
+	hm.resize(g * g)
+	for cz in g:
+		for cx in g:
+			var top := -60.0
+			var j0 := cz * COARSE
+			var i0 := cx * COARSE
+			for j in COARSE:
+				var row := (j0 + j) * n + i0
+				for i in COARSE:
+					top = maxf(top, hh[row + i])
+			hm[cz * g + cx] = top
+	var sd := PackedFloat32Array()
+	sd.resize(g * g)
+	var big := SHORE_CAP * 2.0
+	for k in g * g:
+		sd[k] = 0.0 if hm[k] > 0.0 else big
+	var dg := cs * 1.41421
+	for cz in g:
+		for cx in g:
+			var k := cz * g + cx
+			var v := sd[k]
+			if v == 0.0:
+				continue
+			if cx > 0: v = minf(v, sd[k - 1] + cs)
+			if cz > 0:
+				v = minf(v, sd[k - g] + cs)
+				if cx > 0: v = minf(v, sd[k - g - 1] + dg)
+				if cx < g - 1: v = minf(v, sd[k - g + 1] + dg)
+			sd[k] = v
+	for cz in range(g - 1, -1, -1):
+		for cx in range(g - 1, -1, -1):
+			var k := cz * g + cx
+			var v := sd[k]
+			if v == 0.0:
+				continue
+			if cx < g - 1: v = minf(v, sd[k + 1] + cs)
+			if cz < g - 1:
+				v = minf(v, sd[k + g] + cs)
+				if cx < g - 1: v = minf(v, sd[k + g + 1] + dg)
+				if cx > 0: v = minf(v, sd[k + g - 1] + dg)
+			sd[k] = v
+	for k in g * g:
+		# from the cell centre to the land's edge, about half a cell nearer than centre to centre
+		sd[k] = minf(SHORE_CAP, maxf(0.0, sd[k] - cs * 0.5) if sd[k] > 0.0 else 0.0)
+	m.g = g
+	m.cs = cs
+	m.hmax = hm
+	m.sdist = sd
+
+
+# =====================================================================
 # baked real islands
 # =====================================================================
 
@@ -124,6 +247,7 @@ func _add_map(isl: Dictionary) -> void:
 	fimg.convert(Image.FORMAT_RH)
 	var m := {"id": id, "x": float(isl.x), "z": float(isl.z), "half": half, "n": n, "px": px, "h": hh, "img": img, "meta": meta,
 		"htex": ImageTexture.create_from_image(fimg)}
+	_coarse(m)
 	_maps.append(m)
 	islands.append({"map": id, "x": float(isl.x), "z": float(isl.z), "r": half})
 	_draw_map(m)

@@ -62,7 +62,9 @@ before the battle, capped by rank:
 
 - **Destroyer action:** USS O'Bannon (Fletcher class) against two Kagero-class destroyers.
 - **PT barge hunt:** you and two AI PT boats against a night run of Daihatsu barges
-  (four supply barges, two gun barges). Torpedoes run under barges, so it's a gun fight.
+  (four supply barges, two gun barges) creeping along a real Solomons coast (New Georgia,
+  Guadalcanal or Bougainville), close in where radar loses them. Torpedoes run under barges,
+  so it's a gun fight.
 - **PT convoy attack:** three PT boats against two cargo ships and a tanker with a
   Kagero escort. PT torpedoes fire straight ahead: aim the boat, then press T.
 
@@ -197,6 +199,12 @@ All keys can be changed in Settings › Controls.
   the detection plate says when you are in one. Radar sees through rain, so a squall hides you
   well from Japanese ships (little radar) and much less from radar-equipped ones. Damaged or
   outgunned ships, yours and theirs, run for a squall to break contact.
+- Islands and coasts. Land taller than a ship's masts hides her from eyes and radar, so you
+  can lose a target behind an island ("Lost her behind the land"). Close under the shore, radar
+  loses small craft in the echo off the land: a PT boat or barge 300 yards off the beach shows
+  at about a third of the usual radar range, a destroyer at two thirds, a battleship hardly
+  changes; at night a dark hull against the dark coast is also harder to see. This works for
+  you too: the detection plate shows "close inshore: radar NN%".
 - Detection plate (top left): your concealment by sea (and how far your gun flashes are seen
   at night), how far your lookouts see a PT boat / destroyer / battleship in this weather,
   radar, main gun, secondary, AA, torpedo and sonar ranges, and a DETECTED / Not detected

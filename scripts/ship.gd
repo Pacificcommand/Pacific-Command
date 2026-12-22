@@ -13,6 +13,7 @@ var route_h := 0.0           # course the AI steers when it has nothing else to 
 var station := Vector2.ZERO  # formation station behind the player (lx, lz)
 var torp_run := false
 var dest_dist := 0.0         # distance left to the AI ship's destination
+var hug := 0.0               # > 0: creep along the coast this far off the shore (barges)
 var team := "us"             # "us" or "ijn"
 var ship_name := ""
 var is_player := false
@@ -453,7 +454,7 @@ func update_visual(t: float) -> void:
 
 # ---------- save and load ----------
 
-const SAVE_FIELDS := ["type_id", "team", "ship_name", "is_player", "objective", "escaped", "route_h", "dest_dist", "side",
+const SAVE_FIELDS := ["type_id", "team", "ship_name", "is_player", "objective", "escaped", "route_h", "dest_dist", "hug", "side",
 	"group", "leader_flag", "detached", "escort_group", "tactic", "tactic_until", "zig", "zig_t",
 	"x", "z", "h", "v", "tele", "rud", "rud_cmd", "rud_jam_until", "roll", "pitch", "sink", "sinking", "alive", "gone", "mag_blown",
 	"crew", "flood", "flood_side", "flood_fwd", "dir_ang", "illum", "light_on", "light_n", "light_brg", "light_cd", "light_hits", "light_since", "beam_lit", "q", "fire", "smoke_on", "star_cd", "torp_cd",

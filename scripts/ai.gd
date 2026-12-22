@@ -1114,7 +1114,36 @@ func transport(s: Ship, tgt: Ship) -> float:
 	s.fire = tgt != null
 	s.target = tgt
 	s.tele = 2
+	if s.hug > 0.0 and not B.terrain.islands.is_empty():
+		s.route_h = coast_course(s)
+		s.ai_state = "creeping inshore"
 	return s.route_h
+
+
+## Barges by day hid under the trees and by night crept along the coast, close in where the
+## land hid them from radar. Follow the shoreline in the direction of route_h, s.hug metres off.
+func coast_course(s: Ship) -> float:
+	var T: Terrain = B.terrain
+	var e := 300.0   # wider than a coarse cell, so the slope is never flat
+	var d := T.shore_dist(s.x, s.z)
+	if d >= Terrain.SHORE_CAP:
+		return s.route_h
+	# the way out to sea, from the slope of the distance to the shore
+	var gx := T.shore_dist(s.x + e, s.z) - T.shore_dist(s.x - e, s.z)
+	var gz := T.shore_dist(s.x, s.z + e) - T.shore_dist(s.x, s.z - e)
+	if absf(gx) + absf(gz) < 1.0:
+		return s.route_h
+	var outh := atan2(gx, -gz)
+	# along the coast: whichever way is nearer the course we have been steering
+	var along := outh + PI / 2.0
+	if absf(U.ang_d(s.route_h, along)) > PI / 2.0:
+		along = outh - PI / 2.0
+	var side := 1.0 if U.ang_d(along, outh) > 0.0 else -1.0
+	# edge in or out to hold the distance (up to 40 degrees off the coast's line)
+	var off := clampf((d - s.hug) / 500.0, -1.0, 1.0) * deg_to_rad(40.0)
+	var want := along - side * off
+	# steer smoothly: the course swings a little each step, not all at once
+	return s.route_h + clampf(U.ang_d(s.route_h, want), -0.25, 0.25)
 
 
 # =====================================================================

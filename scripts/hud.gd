@@ -890,6 +890,9 @@ func _refresh_detection(p: Ship, W: Dictionary) -> void:
 		lbl.det_conceal.text = "searchlights seen to %s" % U.yards(cc[0])
 	if B.in_rain:
 		lbl.det_conceal.text += " · in a rain squall"
+	var ins: float = B.inshore(p)
+	if ins > 0.2:
+		lbl.det_conceal.text += " · close inshore: radar %d%%" % int(round(B.radar_clutter(p) * 100.0))
 	var eye: float = W.vis * (p.T.night_eye if W.night else 1.0)
 	lbl.det_spot.text = "PT %s · DD %s · BB %s" % [U.yards(eye * 0.5), U.yards(eye * 1.0), U.yards(eye * 2.0)]
 	lbl.det_radar.text = U.yards(p.T.radar) if p.T.radar > 0.0 and p.mod_health("director") > 0.0 else ("knocked out" if p.T.radar > 0.0 else "none")

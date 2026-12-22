@@ -157,13 +157,7 @@ func _illuminate(s: Ship) -> void:
 
 
 func _land_between(a: Ship, b: Ship) -> bool:
-	if B.terrain.islands.is_empty():
-		return false
-	for i in range(1, 12):
-		var k := i / 12.0
-		if B.terrain.height_at(lerpf(a.x, b.x, k), lerpf(a.z, b.z, k)) > 12.0:
-			return true
-	return false
+	return B.land_hides(a, b)
 
 
 ## A hit near the lamps (they stand in the open, above the armour) may smash one. Returns what to
