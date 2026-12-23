@@ -309,6 +309,34 @@ func _test_args() -> void:
 						best = o
 				if best != null:
 					hud._target_order(best))
+	if _test.has("hitme"):
+		# test: --hitme=T,bomb|torp,N[,GAP[,Ship_Name]]: from T s, N bombs (Helldiver size) or
+		# aerial torpedoes hit the ship (default the player), GAP s apart (default 8)
+		var hv: PackedStringArray = String(_test.hitme).split(",")
+		var ht0 := float(hv[0])
+		var hk: String = hv[1] if hv.size() > 1 else "bomb"
+		var hn := int(hv[2]) if hv.size() > 2 else 3
+		var hg := float(hv[3]) if hv.size() > 3 else 8.0
+		var ht: Ship = player
+		if hv.size() > 4:
+			for o in ships:
+				if o.ship_name == hv[4].replace("_", " "):
+					ht = o
+		for j in hn:
+			after(ht0 + j * hg, func():
+				if not ht.alive:
+					return
+				var lx := randf_range(-ht.T.L * 0.4, ht.T.L * 0.4)
+				var lz := randf_range(-ht.T.B * 0.3, ht.T.B * 0.3)
+				var w := ht.to_world_xz(lx, lz)
+				if hk == "torp":
+					fx.boom(w.x, 2.0, w.y, true)
+					fx.shell_splash(w.x, w.y, 2.6)
+					damage(ht, lx, 1.0 if randf() < 0.5 else -1.0, 1.0, "torpedo", null)
+				else:
+					fx.boom(w.x, 8.0, w.y, false)
+					damage(ht, lx, lz, 5.0, "bomb", null)
+				sfx.play("bomb", w, cam.position, 1.0))
 	if _test.has("afhit"):
 		# recording: --afhit=T[,N]: a heavy bombardment walks down the airfield from T s; after N
 		# hits (default 14) it is wrecked
@@ -2364,9 +2392,12 @@ func damage(s: Ship, lx: float, lz: float, dmg: float, kind: String, shooter: Sh
 			var f2 := add_fire(s, best.x, 0.0, 1.2)
 			if f2 != "":
 				what.append("oil fire " + f2)
-		if best.kind == "magazine" and randf() < (0.12 if kind == "torpedo" else 0.035) * ((mag_chance() * (1.0 - Career.mod("magazine"))) if isp else 1.0):
+		if best.kind == "magazine" and randf() < ((0.12 if s.torp_n() < 3.0 else 0.04) if kind == "torpedo" else 0.035) * ((mag_chance() * (1.0 - Career.mod("magazine"))) if isp else 1.0):
 			magazine_boom(s, best.x)
 			return
+	# carriers: bombs and heavy shells hole the flight deck and start fires among the fuelled planes
+	if s.has_fdeck() and kind in ["bomb", "shell"] and dmg >= 1.5:
+		_carrier_hit(s, lx, lz, dmg, kind, what)
 	# shell holes near the waterline and torpedo hits let the sea in
 	if s.T.get("ground", false):
 		pass   # concrete and earth don't flood
@@ -2378,8 +2409,20 @@ func damage(s: Ship, lx: float, lz: float, dmg: float, kind: String, shooter: Sh
 			what.append("pressure hull cracked")
 	elif kind == "torpedo":
 		# a big hole: the first rush of water comes in at once, then it keeps flooding until patched
-		what.append(add_hole(s, lx, 1.0 if lz >= 0.0 else -1.0, 12.0 * clampf(s.T.displacement / 2500.0, 0.4, 3.0)))
-		s.flood += s.T.displacement * 0.10
+		var tn := s.torp_n()
+		if tn < 1.6:
+			# destroyers and smaller: one torpedo usually finishes her
+			what.append(add_hole(s, lx, 1.0 if lz >= 0.0 else -1.0, 12.0 * clampf(s.T.displacement / 2500.0, 0.4, 3.0)))
+			s.flood += s.T.displacement * 0.10
+		else:
+			# big ships: side protection and many compartments. Each torpedo floods about a
+			# 1/torp_n share of what sinks her (0.9 at once, the rest through the hole until the
+			# damage control parties, more of them on a big ship, shore it up)
+			var share := s.flood_cap() / tn
+			what.append(add_hole(s, lx, 1.0 if lz >= 0.0 else -1.0, 0.6 * share / 132.0, s.dc_parties()))
+			s.flood += share * 0.9
+			if s.flood > s.flood_cap() * 0.55 and s.flood - share * 0.9 <= s.flood_cap() * 0.55:
+				what.append("listing heavily")
 	elif randf() < 0.45 * minf(1.0, dmg * 1.5) * (0.7 if s.T.displacement > 8000.0 else 1.0):
 		# big ships have more compartments between a hole and the sea: slower flooding per hit
 		var big_k := pow(clampf(2500.0 / s.T.displacement, 0.05, 1.0), 0.5)
@@ -2391,6 +2434,120 @@ func damage(s: Ship, lx: float, lz: float, dmg: float, kind: String, shooter: Sh
 		if f3 != "":
 			what.append("fire started " + f3)
 	_hit_report(s, lx, what, dmg, kind, seen_by_player, shooter != null and shooter.is_player)
+
+
+## A bomb or heavy shell on a carrier. It holes the flight deck (no launches or landings until
+## the deck crews patch it: about 2-3 minutes a hole, one hole at a time, longer in a Japanese
+## carrier), wrecks the planes parked where it lands, and bursts in the hangar, where fuelled and
+## armed planes make the fire much worse (Midway: the Japanese carriers were caught refuelling
+## and rearming their strike).
+func _carrier_hit(s: Ship, lx: float, lz: float, dmg: float, kind: String, what: Array) -> void:
+	var fd: Dictionary = s.T.fdeck
+	if lx < float(fd.back) or lx > float(fd.front):
+		return
+	if randf() > (0.9 if kind == "bomb" else 0.5):
+		return
+	var ijn: bool = s.T.get("nation", "us") == "ijn"
+	var secs := (70.0 + 18.0 * dmg) * (1.35 if ijn else 1.0)
+	s.deck_holes.append({"lx": lx, "lz": clampf(lz, float(fd.zmin) + 3.0, float(fd.zmax) - 3.0), "fix": 0.0, "t": secs})
+	var mm := "%d:%02d" % [int(secs) / 60, int(secs) % 60]
+	if s.is_player and s.deck_holes.size() == 1:
+		say("The flight deck is holed! No launches or recoveries until it is patched, about %s." % mm, "bad")
+	else:
+		what.append("flight deck holed" + (" (no flying for about %s)" % mm if s.deck_holes.size() == 1 else ""))
+	var wrecked: int = air.deck_hit(s, lx, lz, 9.0)
+	if wrecked > 0:
+		what.append("%d plane%s wrecked on deck" % [wrecked, "" if wrecked == 1 else "s"])
+	# the bomb bursts in the hangar: fuel and ordnance feed the fire
+	var fuel: float = air.fuel_load(s)
+	var f := add_fire(s, lx, lz, 0.35 + 0.55 * fuel + 0.12 * wrecked)
+	if fuel > 0.5 and randf() < 0.35 * fuel:
+		what.append("bombs and torpedoes exploding in the hangar")
+		s.crew = maxi(0, s.crew - randi_range(20, 60))
+		add_fire(s, lx + randf_range(-25.0, 25.0), 0.0, 0.8)
+		after(0.8, func():
+			var wp := s.to_world_xz(lx, lz)
+			fx.boom(wp.x, float(fd.y), wp.y, true)
+			sfx.play("boom", wp, cam.position, 1.0))
+	elif f != "":
+		what.append("hangar fire")
+
+
+## A big carrier fire spreads along the hangar, and one near the aviation gasoline can set off
+## the vapour (Lexington at the Coral Sea, Taiho at the Philippine Sea): a heavy explosion that
+## starts more fires and floods, but does not blow her apart like a magazine.
+func _carrier_fire_spread(s: Ship, dt: float) -> void:
+	var span := maxf(8.0, s.T.L * 0.08)
+	var fd: Dictionary = s.T.fdeck
+	for i in s.fires.size():
+		var f: Dictionary = s.fires[i]
+		if f.int > 0.9 and s.fires.size() < 7 and randf() < dt * 0.03 * f.int:
+			var nx: float = clampf(f.lx + span * 1.3 * (1.0 if randf() < 0.5 else -1.0), float(fd.back), float(fd.front))
+			if add_fire(s, nx, 0.0, 0.45) != "" and s.is_player:
+				say("The fire is spreading along the hangar deck!", "bad")
+		if f.int > 1.0:
+			for m in s.modules:
+				if m.kind == "fuel" and absf(m.x - f.lx) < span * 1.2 and not s.get_meta("vapour", false) and randf() < dt * 0.003 * f.int:
+					s.set_meta("vapour", true)
+					_vapour_blast(s, m.x)
+					return
+
+
+func _vapour_blast(s: Ship, mx: float) -> void:
+	var w := s.to_world_xz(mx, 0.0)
+	fx.boom(w.x, 12.0, w.y, true)
+	fx.boom(w.x + randf_range(-15, 15), 16.0, w.y + randf_range(-15, 15), true)
+	fx.debris(w.x, 14.0, w.y, 40, 30.0)
+	fx.light(Vector3(w.x, 50.0, w.y), 2600.0, Color(1.0, 0.62, 0.3), 12.0, 2.0)
+	sfx.play("boom_big", w, cam.position, 1.3)
+	s.crew = maxi(0, s.crew - int(s.T.crew * 0.06))
+	s.flood += s.flood_cap() / s.torp_n() * 0.7
+	for k in 3:
+		add_fire(s, mx + randf_range(-40.0, 40.0), 0.0, 1.0)
+	var fd: Dictionary = s.T.fdeck
+	s.deck_holes.append({"lx": clampf(mx, float(fd.back), float(fd.front)), "lz": 0.0, "fix": 0.0, "t": 200.0})
+	air.deck_hit(s, mx, 0.0, 30.0)
+	if s.is_player:
+		shake = maxf(shake, 2.2)
+		say("Gasoline vapour explosion below decks! Fires all through the hangar.", "bad")
+	elif player.contact(s):
+		say("%s is shaken by a huge explosion: her gasoline has gone up!" % s.ship_name, "good" if s.team != player.team else "bad")
+
+
+## Flight deck repairs: one hole at a time, held up by fire nearby. Says when the deck is open.
+func _step_deck_repair(s: Ship, dt: float, e: float) -> void:
+	if s.deck_holes.is_empty():
+		return
+	# a fleet carrier's big crew has two deck repair parties, a light or escort carrier one
+	var parties := 2 if s.T.crew >= 2000 else 1
+	var span := maxf(8.0, s.T.L * 0.08)
+	var done := []
+	for i in mini(parties, s.deck_holes.size()):
+		var dh: Dictionary = s.deck_holes[i]
+		var burning := false
+		for f in s.fires:
+			if absf(f.lx - float(dh.lx)) < span * 1.5 and f.int > 0.6:
+				burning = true
+		dh.held = burning
+		if burning:
+			if s.is_player and not dh.get("held_said", false):
+				dh.held_said = true
+				say("Flight deck: the repair party cannot work on a hole until the fire there is out.", "bad")
+			continue
+		dh.fix = float(dh.fix) + dt * e * (1.0 + (Career.mod("dc_rate") if s.is_player else 0.0)) / float(dh.t)
+		if dh.fix >= 1.0:
+			done.append(dh)
+	if done.is_empty():
+		return
+	for dh in done:
+		s.deck_holes.erase(dh)
+		s.deck_patches.append([dh.lx, dh.lz])
+	if s.is_player or player.contact(s):
+		if s.deck_holes.is_empty():
+			say("Flight deck repaired: ready to launch and recover aircraft again." if s.is_player else "%s has patched her flight deck." % s.ship_name, "good" if s.team == player.team else "bad")
+		elif s.is_player:
+			var left := s.deck_repair_left()
+			say("Flight deck: %s patched, %d to go, about %d:%02d." % ["one hole" if done.size() == 1 else "two holes", s.deck_holes.size(), int(left) / 60, int(left) % 60], "good")
 
 
 ## Hit reports are gathered for half a second so a salvo that lands three shells makes one line:
@@ -2484,8 +2641,12 @@ func _pretty(label: String) -> String:
 
 
 ## Opens a hole; returns words for the hit report ("flooding forward, starboard side").
-func add_hole(s: Ship, lx: float, side: float, rate: float) -> String:
-	s.holes.append({"lx": lx, "side": side, "rate": rate, "fix": 0.0})
+## dc = how many damage control parties work on it (big ships: torpedo holes).
+func add_hole(s: Ship, lx: float, side: float, rate: float, dc := 1.0) -> String:
+	var hl := {"lx": lx, "side": side, "rate": rate, "fix": 0.0}
+	if dc > 1.0:
+		hl.dc = dc
+	s.holes.append(hl)
 	var where := "forward" if lx > s.T.L * 0.15 else ("aft" if lx < -s.T.L * 0.15 else "amidships")
 	return "flooding %s, %s side" % [where, "starboard" if side > 0.0 else "port"]
 
@@ -2711,16 +2872,25 @@ func step_ship(s: Ship, dt: float) -> void:
 			sd += rate * hl.side
 			fw += rate * clampf(hl.lx / 50.0, -1.0, 1.0)
 			var was_fixed: bool = hl.fix >= 0.9
-			hl.fix = minf(0.92, hl.fix + dt * 0.012 * e * (1.0 + (Career.mod("dc_rate") if s.is_player else 0.0)) / maxf(1.0, hl.rate / 4.0))
+			hl.fix = minf(0.92, hl.fix + dt * 0.012 * e * (1.0 + (Career.mod("dc_rate") if s.is_player else 0.0)) / maxf(1.0, hl.rate / (4.0 * float(hl.get("dc", 1.0)))))
 			if s.is_player and not was_fixed and hl.fix >= 0.9:
 				tally.holes_fixed += 1
 		var pump := 1.6 * e * pow(TT.displacement / 2500.0, 0.7) * (1.0 + (Career.mod("pump") if s.is_player else 0.0))
 		s.flood = maxf(0.0, s.flood + (inflow - pump) * dt)
 		s.flood_side = lerpf(s.flood_side, sd / inflow if inflow > 0.0 else s.flood_side * 0.99, dt * 0.2)
 		s.flood_fwd = lerpf(s.flood_fwd, fw / inflow if inflow > 0.0 else s.flood_fwd * 0.99, dt * 0.2)
-		# fires spread, hurt crew and equipment; damage control fights them
+		# fires spread, hurt crew and equipment; damage control fights them. In a carrier the
+		# fuelled and armed planes in the hangar feed the fire, and it spreads along the hangar;
+		# US damage control (foam, fog nozzles, trained parties) beat the Japanese
+		var cvk := 0.0
+		var dck := 1.0
+		if s.has_fdeck():
+			cvk = 0.004 + 0.02 * air.fuel_load(s)
+			dck = 0.75 if TT.get("nation", "us") == "ijn" else 1.0
+			_step_deck_repair(s, dt, e)
+			_carrier_fire_spread(s, dt)
 		for f in s.fires:
-			f.int += dt * (0.025 - 0.06 * e * (1.0 + (Career.mod("fire_fight") if s.is_player else 0.0)))
+			f.int += dt * (0.025 + cvk - 0.06 * e * dck * (1.0 + (Career.mod("fire_fight") if s.is_player else 0.0)))
 			# casualties from fire scale with how many men are aboard
 			if randf() < dt * 0.25 * f.int * clampf(sqrt(float(TT.crew) / 300.0), 0.2, 3.0):
 				s.crew = maxi(0, s.crew - 1)
@@ -2751,7 +2921,11 @@ func step_ship(s: Ship, dt: float) -> void:
 			if s.T.get("ground", false):
 				say(_knocked_out_msg(s), "good" if s.team != player.team else "bad")
 			else:
-				say("Abandon ship! She is going down." if s.is_player else "%s is sinking!" % s.ship_name, "bad" if s.is_player else "good")
+				var burnt := s.crew <= 0 and s.fires.size() >= 3
+				if s.is_player:
+					say("Abandon ship! The fires are out of control." if burnt else "Abandon ship! She is going down.", "bad")
+				else:
+					say(("%s is burning from end to end and has been abandoned!" if burnt else "%s is sinking!") % s.ship_name, "good" if s.team != player.team else "bad")
 				sfx.play("creak", Vector2(s.x, s.z), cam.position, 0.9)
 			if s.team != player.team:
 				stats.sunk.append(s.ship_name)
@@ -2822,17 +2996,26 @@ func step_ship(s: Ship, dt: float) -> void:
 	# side can see shows no fire, funnel smoke, oil or wake (her smoke screen is still seen)
 	var on_screen: bool = s.shown
 	_sync_fire_nodes(s)
+	var fy := _fire_y(s) - s.sink
+	_sync_deck_marks(s)
 	for fr in s.fires:
 		if not on_screen:
 			break
 		var wp := s.to_world_xz(fr.lx, fr.lz)
 		if randf() < dt * 9.0 * fr.int:
-			fx.fire_puff(wp.x + randf_range(-2, 2), 7.0, wp.y + randf_range(-2, 2), randf_range(2, 4) * (0.6 + fr.int))
+			fx.fire_puff(wp.x + randf_range(-2, 2), fy + 1.0, wp.y + randf_range(-2, 2), randf_range(2, 4) * (0.6 + fr.int))
 		if randf() < dt * 1.6 * fr.int:
 			# a plume that climbs, leans downwind and trails across the sea
-			fx.plume(wp.x, 10.0, wp.y, fr.int)
+			fx.plume(wp.x, fy + 4.0, wp.y, fr.int)
 		if fr.int > 0.2 and randf() < dt * 6.0:
-			fx.light(Vector3(wp.x, 14.0, wp.y), 320.0 * (0.6 + fr.int), Color(1.0, 0.5, 0.18), 4.0, 0.3)
+			fx.light(Vector3(wp.x, fy + 8.0, wp.y), 320.0 * (0.6 + fr.int), Color(1.0, 0.5, 0.18), 4.0, 0.3)
+	# smoke curling up out of open holes in a flight deck
+	for dh in s.deck_holes:
+		if not on_screen:
+			break
+		if randf() < dt * 2.2:
+			var hp := s.to_world_xz(float(dh.lx), float(dh.lz))
+			fx.smoke(hp.x + randf_range(-2, 2), fy + 2.0, hp.y + randf_range(-2, 2), 0, 0, randf_range(3, 5), 2.0, randf_range(10, 16), 0.6, Color(0.12, 0.11, 0.1), 1.0)
 	var eng_dmg := 1.0 - s.mod_health("engine")
 	if on_screen and s.alive and randf() < dt * (1.6 + eng_dmg * 2.0):
 		var power := clampf(absf(s.v) / (TT.max_kn * Data.KN), 0.0, 1.2)
@@ -3114,7 +3297,7 @@ func _sync_fire_nodes(s: Ship) -> void:
 		var n = fr.get("node")
 		if n == null or not is_instance_valid(n):
 			# ship coordinates: forward is -z, starboard is +x, deck about 6 m up
-			n = fx.pyro_fire(s, Vector3(fr.lz, 6.0, -fr.lx), 3.0)
+			n = fx.pyro_fire(s, Vector3(fr.lz, _fire_y(s), -fr.lx), 3.0)
 			fr.node = n
 		if n:
 			n.scale = Vector3.ONE * (2.5 + fr.int * 4.0)
@@ -3123,6 +3306,94 @@ func _sync_fire_nodes(s: Ship) -> void:
 		if c.is_in_group("pyro_fire") and not keep.has(c) and c.is_burning():
 			c.free_when_done = true
 			c.extinguish()
+
+
+## Where a fire burns, in metres above the water: on a carrier at the flight deck (the hangar
+## fire shows through the elevator wells and the holes), else about 6 m up.
+func _fire_y(s: Ship) -> float:
+	return float(s.T.fdeck.y) - 1.0 if s.has_fdeck() else 6.0
+
+
+## Bomb holes in a flight deck: a charred, ragged hole while open; a plain steel patch plate
+## after the deck crews have covered it. Children of the ship, so they ride her roll and heave.
+var _hole_tex: Texture2D = null
+var _patch_tex: Texture2D = null
+
+func _sync_deck_marks(s: Ship) -> void:
+	if not s.has_fdeck():
+		return
+	var key := "%d/%d" % [s.deck_holes.size(), s.deck_patches.size()]
+	if s.get_meta("dmarks_key", "0/0") == key:
+		return
+	s.set_meta("dmarks_key", key)
+	for n in s.get_meta("dmarks", []):
+		if is_instance_valid(n):
+			n.queue_free()
+	if _hole_tex == null:
+		_hole_tex = _deck_mark_tex(true)
+		_patch_tex = _deck_mark_tex(false)
+	var nodes := []
+	var y: float = float(s.T.fdeck.y) + 0.12
+	for dh in s.deck_holes:
+		nodes.append(_deck_mark(s, float(dh.lx), float(dh.lz), y + 0.02, true))
+	for pt in s.deck_patches:
+		nodes.append(_deck_mark(s, float(pt[0]), float(pt[1]), y, false))
+	s.set_meta("dmarks", nodes)
+
+
+func _deck_mark(s: Ship, lx: float, lz: float, y: float, hole: bool) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var qm := PlaneMesh.new()
+	qm.size = Vector2(11.0, 11.0) if hole else Vector2(7.5, 7.5)
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = _hole_tex if hole else _patch_tex
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.roughness = 0.95
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	qm.material = m
+	mi.mesh = qm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	s.add_child(mi)
+	mi.position = Vector3(lz, y, -lx)
+	mi.rotation.y = randf() * TAU if hole else 0.0
+	return mi
+
+
+func _deck_mark_tex(hole: bool) -> Texture2D:
+	var n := 64
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7 if hole else 11
+	# a ragged edge: radius wobbles with angle
+	var wob := []
+	for i in 16:
+		wob.append(rng.randf_range(0.75, 1.1))
+	for yy in n:
+		for xx in n:
+			var dx := (xx + 0.5) / n * 2.0 - 1.0
+			var dy := (yy + 0.5) / n * 2.0 - 1.0
+			var c := Color(0, 0, 0, 0)
+			if hole:
+				var a := fposmod(atan2(dy, dx) / TAU, 1.0) * 16.0
+				var i0 := int(a) % 16
+				var r := sqrt(dx * dx + dy * dy) / lerpf(wob[i0], wob[(i0 + 1) % 16], a - floorf(a))
+				if r < 0.42:
+					c = Color(0.02, 0.018, 0.015, 1.0)              # the hole itself
+				elif r < 0.62:
+					c = Color(0.16, 0.1, 0.06, 1.0)                 # torn, bent plating
+				elif r < 1.0:
+					c = Color(0.07, 0.06, 0.05, (1.0 - r) / 0.38 * 0.85)   # scorch on the planks
+			else:
+				var e := maxf(absf(dx), absf(dy))
+				if e < 0.92:
+					var g := 0.29 + rng.randf_range(-0.02, 0.02)
+					c = Color(g, g * 1.02, g * 1.05, 1.0)
+					if e > 0.84 or (absf(dx) > 0.72 and absf(dy) > 0.72):
+						c = Color(0.17, 0.17, 0.18, 1.0)            # weld bead round the edge
+				elif e < 1.0:
+					c = Color(0.08, 0.07, 0.06, (1.0 - e) / 0.08 * 0.5)
+			img.set_pixel(xx, yy, c)
+	return ImageTexture.create_from_image(img)
 
 
 func _emit(rate: float, k: float, dt: float) -> int:

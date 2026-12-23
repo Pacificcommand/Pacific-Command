@@ -42,6 +42,8 @@ var flood_side := 0.0
 var flood_fwd := 0.0
 var holes: Array = []        # {lx, side, rate, fix}
 var fires: Array = []        # {lx, lz, int}
+var deck_holes: Array = []   # carriers: bomb holes in the flight deck {lx, lz, fix (0..1), t (seconds to patch)}
+var deck_patches: Array = [] # [lx, lz] of holes already patched (drawn as steel plates)
 var crew_figs: Array = []    # the visible crew (scripts/crew.gd)
 var order := ""              # player's order to a friendly ship: "", follow, engage, fallback, rescue, attack, move, hold
 var order_target: Ship = null # attack: the ship to go after; move/hold: the ship to shoot at (null = the ship's own choice)
@@ -257,6 +259,29 @@ func sonar_range() -> float:
 func flood_cap() -> float:
 	return T.displacement * 0.36
 
+## How many torpedoes it takes to sink her if they all hit at once (about): a destroyer 1, a heavy
+## cruiser 3, an Essex 5, a battleship 6-9 (battleships have the side protection and bulges).
+func torp_n() -> float:
+	var n := pow(float(T.displacement) / 2500.0, 0.55)
+	if cls() == "bb":
+		n *= 1.2
+	return maxf(1.0, n)
+
+## Damage control parties: a big crew patches big holes faster (a destroyer 1, an Essex about 8).
+func dc_parties() -> float:
+	return clampf(float(T.crew) / 330.0, 1.0, 8.0)
+
+## True for a ship with a flight deck that planes land on.
+func has_fdeck() -> bool:
+	return T.has("fdeck") and T.has("aircraft")
+
+## Seconds until the flight deck is patched (0 = open).
+func deck_repair_left() -> float:
+	var left := 0.0
+	for dh in deck_holes:
+		left += float(dh.t) * (1.0 - float(dh.fix))
+	return left / float(mini(2 if T.crew >= 2000 else 1, maxi(1, deck_holes.size())))
+
 
 # ---------- geometry ----------
 
@@ -469,6 +494,8 @@ func save() -> Dictionary:
 	d.station = [station.x, station.y]
 	d.fstation = [fstation.x, fstation.y]
 	d.holes = holes.duplicate(true)
+	d.deck_holes = deck_holes.duplicate(true)
+	d.deck_patches = deck_patches.duplicate(true)
 	var fl := []
 	for f in fires:
 		fl.append({"lx": f.lx, "lz": f.lz, "int": f.int})
@@ -499,6 +526,8 @@ func restore(d: Dictionary) -> void:
 	station = Vector2(d.station[0], d.station[1])
 	fstation = Vector2(d.fstation[0], d.fstation[1])
 	holes = d.holes.duplicate(true)
+	deck_holes = d.get("deck_holes", []).duplicate(true)
+	deck_patches = d.get("deck_patches", []).duplicate(true)
 	fires = []
 	for f in d.fires:
 		fires.append({"lx": f.lx, "lz": f.lz, "int": f.int})

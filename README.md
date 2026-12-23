@@ -139,6 +139,14 @@ All keys can be changed in Settings › Controls.
   squadrons that fly out visibly, attack, dogfight, take flak and come home to rearm;
   cruisers and battleships launch floatplane scouts that report what they find.
   Air-search radar warns of incoming raids; AA fire has priority settings.
+- Carrier damage: a bomb on the flight deck holes it, and nothing can take off or land
+  until the deck crews patch it (2-3 minutes a hole; a fleet carrier works on two at a
+  time, and not while the fire there burns). The planes parked where it lands are wrecked,
+  and the bomb bursts in the hangar: a carrier caught refuelling and rearming burns far
+  worse (Midway). US damage control beats the Japanese; a big fire spreads along the
+  hangar and can set off the gasoline vapour. The air group panel shows the deck state.
+- Big ships take a beating: about 1 torpedo sinks a destroyer, 2-3 a cruiser, 3 a light
+  carrier, 5 an Essex and 6-9 a battleship.
 - Submarines: surfaced, periscope depth and deep; battery; sonar contacts that fade;
   depth-charge patterns and hedgehog; escorts that hunt; submarines that stalk convoys.
 - 37 new ship classes built with the parametric warship builder, matched to the

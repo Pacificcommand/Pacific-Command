@@ -411,8 +411,13 @@ func _step_sq(sq: Dictionary, dt: float) -> void:
 			var deck_ok := true
 			if decks.has(home):
 				# the deck must be spotted forward and the landing area clear of the last plane
-				deck_ok = _deck_can_land(decks[home])
+				deck_ok = _deck_can_land(decks[home]) and home.deck_holes.is_empty()
 				per = 4.0
+				if not home.deck_holes.is_empty() and _mine(sq) and not sq.get("waved", false):
+					sq.waved = true
+					B.say("%s circling: the flight deck is holed, landing when it is patched." % sq.name, "bad")
+				elif home.deck_holes.is_empty():
+					sq.waved = false
 			# one plane in the groove at a time, the deck clear before the next comes down
 			if queued > 0 and sq.timer > per and dh < 700.0 and deck_ok and _deck_busy(home, ["rollout", "taxi"]) == 0 and _deck_busy(home, ["approach"]) < 1:
 				sq.timer = 0.0
@@ -1498,6 +1503,49 @@ func _deck_can_land(dk: Dictionary) -> bool:
 	return true
 
 
+## How much fuel and ordnance is in the carrier's hangar and on deck, 0..1: planes being refuelled
+## and rearmed count most, planes fuelled and armed ready to go next, an empty deck hardly at all.
+func fuel_load(s: Ship) -> float:
+	var n0: float = maxf(1.0, float(s.T.get("aircraft", 1)))
+	var load := 0.0
+	for sq in sqs:
+		if sq.home != s:
+			continue
+		if sq.state == "ready":
+			load += float(sq.n) * (1.0 if sq.rearm > 0.0 else 0.6)
+		elif sq.state == "launching" and decks.has(s):
+			load += float(_deck_count(decks[s], sq)) * 0.8
+	return clampf(load / (n0 * 0.5), 0.0, 1.0)
+
+
+## A bomb lands among the planes on deck: those within reach burn. Returns how many were wrecked.
+func deck_hit(s: Ship, lx: float, lz: float, reach := 11.0) -> int:
+	if not decks.has(s):
+		return 0
+	var dk: Dictionary = decks[s]
+	var hit := []
+	for p in dk.planes:
+		if p.phase in ["parked", "lift", "taxi_out", "hold", "taxi_in", "rollout"] and absf(p.lx - lx) < reach and absf(p.lz - lz) < reach * 0.9:
+			hit.append(p)
+	for p in hit:
+		var sq: Dictionary = p.sq
+		if p.row != null and p.col >= 0 and p.col < p.row.cells.size() and p.row.cells[p.col] == p:
+			p.row.cells[p.col] = null
+		if p.node != null and is_instance_valid(p.node):
+			var wp: Vector3 = p.node.global_position
+			B.fx.boom(wp.x, wp.y + 1.0, wp.z, false)
+			p.node.queue_free()
+		dk.planes.erase(p)
+		sq.n = maxi(0, sq.n - 1)
+		if sq.state == "landing":
+			sq.landed = maxi(0, sq.landed - 1)
+		if sq.n <= 0 and sq.state == "ready":
+			sq.state = "lost"
+	if not hit.is_empty():
+		_deck_compact(dk)
+	return hit.size()
+
+
 ## Push the parked rows forward (for recovery) or aft (to spot a launch), each row in a straight
 ## line so the rows keep their order and nothing passes through anything.
 func _deck_respot(dk: Dictionary, mode: String) -> void:
@@ -1592,6 +1640,8 @@ func _step_deck(dk: Dictionary, dt: float) -> void:
 
 
 func _deck_launch_next(dk: Dictionary, dt: float, k: float) -> void:
+	if not dk.ship.deck_holes.is_empty():
+		return   # a holed flight deck: nothing takes off until it is patched
 	dk.launch_t -= dt * k
 	# one plane taxiing up while the one ahead waits on the launch spot
 	if dk.launch_t > 0.0 or _deck_phase_count(dk, ["taxi_out"]) > 0 or _deck_phase_count(dk, ["hold"]) > 1:

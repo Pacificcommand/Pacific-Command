@@ -924,6 +924,12 @@ func _refresh_air(p: Ship) -> void:
 			up += sq.n
 	var sp: int = B.air.spares(p)
 	lbl.air_head.text = "%d up · %d on deck%s" % [up, deck, (" · %d spare%s in the hangar" % [sp, "" if sp == 1 else "s"]) if B.air.decks.has(p) else ""]
+	if not p.deck_holes.is_empty():
+		var left := p.deck_repair_left()
+		lbl.air_head.text += "\nFLIGHT DECK HOLED (%d) · %s %d:%02d" % [p.deck_holes.size(), "repairs held up by fire" if p.deck_holes[0].get("held", false) else "patched in", int(left) / 60, int(left) % 60]
+		lbl.air_head.add_theme_color_override("font_color", C_RED)
+	else:
+		lbl.air_head.add_theme_color_override("font_color", C_BRASS)
 	btn.air_fold.text = ("▾ Air group" if air_open else "▸ Air group  (K)")
 	air_body.visible = air_open
 	if not air_open:
