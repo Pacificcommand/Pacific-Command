@@ -1,6 +1,6 @@
 """Dev update video: python3 make.py OUT.mp4 "END CARD TITLE" clip.avi "Title" "One line" [clip.avi "Title" "Line" ...]
 Each clip: the first 8 frames (menu) dropped, 5.5 s kept, a caption panel bottom left of centre (clear of
-the ship dial), a DEV UPDATE tag top centre; then a 3 s end card. 1920x1080, 30 fps, H.264. Needs ffmpeg, PIL."""
+the ship dial; CAPTION_POS=top puts it top left under the ship plate), a DEV UPDATE tag top centre; then a 3 s end card. 1920x1080, 30 fps, H.264. Needs ffmpeg, PIL."""
 import sys, os, subprocess, tempfile
 from PIL import Image, ImageDraw, ImageFont
 
@@ -26,6 +26,9 @@ def overlay(path, title, line):
     lines = wrap(d, line, fl, 610)
     h = 62 + 30 * len(lines)
     x0, y1 = 440, 1062
+    if os.environ.get('CAPTION_POS') == 'top':
+        # top left, under the ship plate: keeps the bottom of the HUD visible
+        x0, y1 = 24, 290 + h
     d.rounded_rectangle((x0, y1 - h, x0 + 650, y1), 8, fill=(8, 20, 30, 225), outline=(214, 170, 80, 255), width=2)
     d.text((x0 + 18, y1 - h + 12), title, font=ft, fill=(240, 200, 110, 255))
     for i, l in enumerate(lines):

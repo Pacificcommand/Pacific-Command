@@ -7,7 +7,7 @@ signal graphics_changed
 const CFG := "user://settings.cfg"
 const SAVE_DIR := "user://saves"
 const SLOTS := 5
-const VERSION := "0.34"
+const VERSION := "0.35"
 
 ## Graphics and sound settings with their defaults.
 var settings := {
@@ -59,6 +59,7 @@ var last_result_letter := {}
 
 var pending_load := -1         # save slot the battle scene should load when it opens
 var start_scenario := "dd"     # mission the battle scene should set up
+var training_from_map := false # the training battle was taken from the operations map (its end card goes back there)
 
 var _bus := {}
 

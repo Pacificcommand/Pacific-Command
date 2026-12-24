@@ -195,7 +195,8 @@ func _build_plates() -> void:
 	# top left: ship name
 	var tl := _panel()
 	var tlv := VBoxContainer.new()
-	tlv.add_child(_label("PACIFIC COMMAND  ·  COMBAT SANDBOX", 11, C_BRASS))
+	lbl.mode = _label("PACIFIC COMMAND  ·  COMBAT SANDBOX", 11, C_BRASS)
+	tlv.add_child(lbl.mode)
 	lbl.title = _label("USS O'Bannon", 26)
 	tlv.add_child(lbl.title)
 	lbl.sub = _label("", 13, C_MUTED)
@@ -448,7 +449,7 @@ func _build_brief() -> void:
 	lbl.brief_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lbl.brief_text.custom_minimum_size.x = 520
 	v.add_child(lbl.brief_text)
-	mission_row = _row([_caps("Mission"), _seg("mission", [["dd", "Destroyers"], ["barges", "PT barge hunt"], ["convoy", "PT convoy"], ["cruisers", "Cruiser night action"], ["bbs", "Battleship action"], ["fleet", "Fleet action"], ["carriers", "Carrier strike"], ["subpatrol", "Submarine patrol"], ["subhunt", "Submarine hunt"], ["escort", "Convoy escort"], ["bombard", "Shore bombardment"], ["rescue", "Rescue"]], _on_mission)])
+	mission_row = _row([_caps("Mission"), _seg("mission", [["training", "Training"], ["dd", "Destroyers"], ["barges", "PT barge hunt"], ["convoy", "PT convoy"], ["cruisers", "Cruiser night action"], ["bbs", "Battleship action"], ["fleet", "Fleet action"], ["carriers", "Carrier strike"], ["subpatrol", "Submarine patrol"], ["subhunt", "Submarine hunt"], ["escort", "Convoy escort"], ["bombard", "Shore bombardment"], ["rescue", "Rescue"]], _on_mission)])
 	v.add_child(mission_row)
 	ship_row = HBoxContainer.new()
 	ship_row.add_theme_constant_override("separation", 2)
@@ -485,8 +486,8 @@ func _build_support_row() -> void:
 			in_group += 1
 	lbl.rep.text = "%s · reputation %d (%d to spend after this) · ships in battle %d of %d allowed" % [Missions.RANKS[clampi(Game.career.rank, 0, 8)], Game.career.reputation, Game.career.reputation - B._spent, in_group, cap]
 	# in the campaign, ships are recruited in port instead (the squadron sails with you)
-	support_row.get_parent().get_parent().visible = not avail.is_empty() and not Game.campaign_active()
-	if Game.campaign_active():
+	support_row.get_parent().get_parent().visible = not avail.is_empty() and not Game.campaign_active() and B.scenario != "training"
+	if Game.campaign_active() or B.scenario == "training":
 		return
 	var grid := GridContainer.new()
 	grid.columns = 4
@@ -547,7 +548,7 @@ func show_end() -> void:
 	var lost: int = st.start_crew - p.crew
 	match B.over:
 		"won":
-			lbl.end_t.text = "Mission accomplished"
+			lbl.end_t.text = "Training complete" if B.scenario == "training" else "Mission accomplished"
 		"escaped":
 			lbl.end_t.text = "The enemy got through"
 		"lost_convoy":
@@ -566,7 +567,8 @@ func show_end() -> void:
 	if st.get("rescued", 0) > 0:
 		txt += "Survivors rescued: %d.\n" % st.rescued
 	var rep: int = st.get("rep_gained", 0)
-	txt += "Reputation %s%d (now %d).\n" % ["+" if rep >= 0 else "", rep, Game.career.reputation]
+	if B.scenario != "training":
+		txt += "Reputation %s%d (now %d).\n" % ["+" if rep >= 0 else "", rep, Game.career.reputation]
 	for ln in st.get("career_lines", []):
 		txt += "\n" + ln
 	txt += "Bursts and salvos fired: %d, hits: %d (%.0f%%).\nTorpedoes fired: %d, torpedo hits: %d.\nCrew lost: %d of %d." % [st.salvos, st.hits, acc, st.torps, st.torp_hits, lost, st.start_crew]
@@ -576,10 +578,12 @@ func show_end() -> void:
 			friends_lost.append(s.ship_name)
 	if not friends_lost.is_empty():
 		txt += "\nFriendly boats lost: %s." % ", ".join(friends_lost)
-	if B.over == "won" and p.alive:
+	if B.over == "won" and B.training != null:
+		txt += "\n\n" + B.training.end_lines()
+	if B.over == "won" and p.alive and B.scenario != "training":
 		txt += "\n\nObjective destroyed and your boat is still afloat. Well done, Captain."
 	lbl.end_p.text = txt
-	btn.to_map.visible = not Game.mission.is_empty()
+	btn.to_map.visible = not Game.mission.is_empty() or (B.scenario == "training" and Game.training_from_map)
 	btn.aar.visible = st.has("aar")
 	var diff: Dictionary = Career.DIFFICULTY.get(Game.career.get("difficulty", "officer"), Career.DIFFICULTY.officer)
 	btn.fight_again.visible = Game.mission.is_empty() or (diff.retry and B.over != "won")
@@ -659,6 +663,7 @@ func on_new_game() -> void:
 		cr.custom_minimum_size = Vector2(14, 14)
 		guns_box.add_child(cr)
 	lbl.title.text = B.player.ship_name
+	lbl.mode.text = "PACIFIC COMMAND  ·  " + ("TRAINING" if B.scenario == "training" else ("CAMPAIGN" if not Game.mission.is_empty() else "COMBAT SANDBOX"))
 	_update_brief()
 
 
@@ -1967,6 +1972,10 @@ func close_pause() -> void:
 
 
 func _pause_save() -> void:
+	if B.scenario == "training":
+		log_msg("The training exercise cannot be saved; it only takes a few minutes.")
+		close_pause()
+		return
 	var sp := SlotPanel.new("save")
 	pausep.add_child(sp)
 	sp.picked.connect(func(i):

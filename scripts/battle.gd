@@ -65,6 +65,7 @@ var air: Air
 var terrain: Terrain
 var squalls: Squalls           # rain squalls (scripts/squalls.gd)
 var lights: Searchlights       # night searchlights (scripts/searchlights.gd)
+var training: Training = null  # the guided training battle (scripts/training.gd), scenario "training"
 var in_rain := false           # the player is inside a squall
 var inshore_said := false      # the player is close under the land (called once)
 var inshore_t := -999.0
@@ -389,6 +390,8 @@ func _test_args() -> void:
 				if i % 60 == 0:
 					click_shot = {"aim": mouse_w, "salvo": true}
 			_step(0.05)
+			if training != null:
+				training.tick(0.05, 0.05 * speed)
 			if _test.has("trace") and i % 300 == 0:
 				var line := "t=%d " % t
 				for hs in ships:
@@ -603,6 +606,11 @@ func new_game() -> void:
 		scenario = "campaign"
 	else:
 		match scenario:
+			"training":
+				if training == null:
+					training = Training.new()
+					add_child(training)
+				training.setup(self)
 			"escort":
 				Missions.build(self, Missions.convoy_escort(rng), ship_choice)
 			"bombard":
@@ -631,6 +639,10 @@ func new_game() -> void:
 				_setup_subhunt()
 			_:
 				_setup_dd()
+	if scenario != "training" and training != null:
+		training.clear()
+		training.queue_free()
+		training = null
 	player.is_player = true
 	player.leader_flag = true
 	_apply_career_ship()
@@ -1181,7 +1193,7 @@ func set_scenario(sc: String) -> void:
 	Game.start_scenario = sc
 	ship_choice = ""
 	support.clear()
-	weather = "clear" if sc in ["fleet", "carriers", "subhunt", "subpatrol", "bombard", "rescue"] else ("night" if sc != "dd" or weather == "night" else weather)
+	weather = "clear" if sc in ["training", "fleet", "carriers", "subhunt", "subpatrol", "bombard", "rescue"] else ("night" if sc != "dd" or weather == "night" else weather)
 	new_game()
 
 
@@ -1397,10 +1409,13 @@ func _process(delta: float) -> void:
 	delta = minf(delta, 0.1)
 	var sim := delta * speed if started else 0.0
 	# small fixed steps keep fast-forward stable
+	var sim_all := sim
 	while sim > 0.0:
 		var h := minf(sim, 0.05)
 		sim -= h
 		_step(h)
+	if training != null:
+		training.tick(delta, sim_all)
 	_update_camera(delta)
 	var ts := clampf(speed, 0.0, 5.0) if started else 0.0
 	for n in get_tree().get_nodes_in_group("pyro"):
@@ -1444,8 +1459,13 @@ func _step(dt: float) -> void:
 	for s in ships:
 		if scenario == "ddcv" and s.team == "ijn":
 			s.fire = false   # filming scene: the carrier steams straight and holds fire
+		elif s.has_meta("dormant"):
+			s.fire = false   # training: an abandoned wreck drifts, no one aboard
+			s.tele = 1
 		elif not s.is_player or autopilot:
 			step_ai(s, dt)
+		if s.has_meta("hold_fire"):
+			s.fire = false
 		step_fire_control(s, dt)
 		step_ship(s, dt)
 		if s.is_sub():
@@ -1479,6 +1499,11 @@ func _settle() -> void:
 		return
 	set_meta("settled", true)
 	Audio.music("victory" if over == "won" else "defeat", "")
+	if scenario == "training":
+		# an exercise: nothing goes on the service record
+		stats.rep_gained = 0
+		stats.career_lines = []
+		return
 	if Game.campaign_active():
 		for a in SteamHook.check_battle(self):
 			say("Achievement: %s" % SteamHook.name_of(a), "good")
@@ -1536,6 +1561,8 @@ func _check_end() -> void:
 		after(4.0, func(): hud.show_end())
 		return
 	var goal: String = brief.get("goal", "sink")
+	if goal == "training":
+		return   # the lesson (scripts/training.gd) ends it
 	if goal == "protect":
 		var alive_p := 0; var safe := 0; var lost := 0; var total := 0
 		for o in ships:
@@ -1972,7 +1999,7 @@ func concealment(s: Ship) -> Array:
 ## Is any enemy ship holding the player by eye or radar?
 func detected(s: Ship) -> bool:
 	for o in ships:
-		if o.team != s.team and o.alive and (o.vis.get(s.ship_name, false) or o.radar.get(s.ship_name, false)):
+		if o.team != s.team and o.alive and not o.has_meta("dormant") and (o.vis.get(s.ship_name, false) or o.radar.get(s.ship_name, false)):
 			return true
 	return false
 
@@ -2709,6 +2736,8 @@ func magazine_boom(s: Ship, mx: float) -> void:
 # =====================================================================
 
 func launch_torps(s: Ship, tgt: Ship, only_mount := -1) -> int:
+	if s.has_meta("hold_fire"):
+		return 0
 	# AI: aim at the intercept point
 	var ip: Array = s.torp_intercept(tgt, s.x, s.z)
 	var p: Vector2 = ip[0]

@@ -63,6 +63,7 @@ func _ready() -> void:
 	_refresh_top()
 	_refresh_side()
 	_check_offers.call_deferred()
+	_offer_training.call_deferred()
 	_log("Operations map. Click the sea to set a course. Blue: our groups; red: enemy groups our radar, aircraft or friends have found.")
 	# a few groups are already at sea when the campaign opens
 	if C.groups.is_empty():
@@ -234,6 +235,13 @@ func _test_shot(path: String) -> void:
 			Game.career.offers = [int(a.split("=")[1])]
 			_close_card()
 			_check_offers()
+	if "--trainoffer" in OS.get_cmdline_user_args():
+		# test: the first-day offer of the training battle
+		_close_card()
+		C.training_offered = false
+		_offer_training()
+		for i in 10:
+			await get_tree().process_frame
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--mapisland="):
 			# test: centre the map on an island, zoomed in, and select it
@@ -2459,6 +2467,41 @@ func _check_offers() -> void:
 		var b := UI.big_button("Take %s" % Career.describe_offer(opt), (func(o2): _accept_offer(o2)).bind(opt))
 		v.add_child(b)
 	v.add_child(UI.wrap("Ships that join sail with you on the map and fight under your orders until they are lost.", 600, 12, UI.MUTED))
+	p.add_child(v)
+	card.add_child(p)
+	WT.glass_panel(p)
+	UI.center(p)
+	add_child(card)
+
+
+## The first day of a new career: offer the training battle once (a card; it can be declined).
+func _offer_training() -> void:
+	var args := OS.get_cmdline_user_args()
+	if card != null or C.get("training_offered", false) or int(Game.career.get("missions", 0)) > 0:
+		return
+	if not args.is_empty() and not args.has("--trainoffer"):
+		return   # test runs go straight on
+	C.training_offered = true
+	_save()
+	speed_i = 0
+	Audio.ui("radio", 0.7, "Radio")
+	card = Control.new()
+	card.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	card.add_child(UI.backdrop(0.5))
+	var p := UI.panel(22)
+	p.custom_minimum_size.x = 640
+	var v := UI.column(8)
+	v.add_child(UI.label("SIGNAL FROM THE SQUADRON COMMANDER · %s" % War.date_str(int(C.day)), 11, UI.BRASS))
+	v.add_child(UI.label("A training cruise first?", 26))
+	v.add_child(UI.wrap("%s %s,\n\nBefore you take %s to sea, the squadron offers you a day's training aboard the destroyer USS Fletcher: steering, gunnery, torpedoes, smoke and handling the ships in company, in an exercise against two wrecks and a live destroyer. It takes about fifteen minutes, nothing on it counts against your record, and you come back here afterwards.\n\nYou can also take it later from the main menu." % [Missions.RANKS[clampi(int(Game.career.rank), 0, 8)], Career.captain_name(Game.career), String(C.name)], 600))
+	v.add_child(UI.big_button("Take the training cruise", func():
+		_close_card()
+		Game.pending_load = -1
+		Game.mission = {}
+		Game.start_scenario = "training"
+		Game.training_from_map = true
+		get_tree().change_scene_to_file("res://scenes/battle.tscn")))
+	v.add_child(UI.big_button("Straight to the war", func(): _close_card()))
 	p.add_child(v)
 	card.add_child(p)
 	WT.glass_panel(p)

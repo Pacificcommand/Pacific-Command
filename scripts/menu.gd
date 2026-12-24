@@ -154,6 +154,7 @@ func _build_ui() -> void:
 	cont.disabled = Game.campaign.is_empty()
 	buttons.add_child(cont)
 	buttons.add_child(UI.big_button("New campaign", _on_campaign))
+	buttons.add_child(UI.big_button("Training battle", _on_training))
 	buttons.add_child(UI.big_button("Single battle", _on_new))
 	var any_save := false
 	for i in Game.SLOTS:
@@ -276,6 +277,15 @@ func _career_test() -> void:
 func _on_new() -> void:
 	Game.pending_load = -1
 	Game.mission = {}
+	get_tree().change_scene_to_file("res://scenes/battle.tscn")
+
+
+## The guided first fight (scripts/training.gd).
+func _on_training() -> void:
+	Game.pending_load = -1
+	Game.mission = {}
+	Game.start_scenario = "training"
+	Game.training_from_map = false
 	get_tree().change_scene_to_file("res://scenes/battle.tscn")
 
 

@@ -37,6 +37,14 @@ per 3 s / fast / very fast). Historical operations (Savo, Midway, Guadalcanal,
 Leyte...) arrive on their dates and offer you a part. Your results nudge the war. After
 the surrender the Pacific stays open for patrols.
 
+**Training battle (new players start here):** a guided first fight from the main menu
+(also offered on the first day of a new campaign). Aboard USS Fletcher with USS Radford
+in company, off Guadalcanal on 15 November 1942, a card at the bottom of the screen
+teaches one thing at a time and waits until you have done it: engines, steering, the
+camera, picking a target, opening fire, torpedoes, ordering a ship in company, smoke
+and the tactical pause; first on two abandoned transports, then against a live Japanese
+destroyer. Skip moves on if you are stuck; nothing counts against your record.
+
 **Single battle:** twelve stand-alone missions picked on the briefing screen (most
 let you choose your ship), each with a threat rating; reputation buys support ships
 before the battle, capped by rank:
