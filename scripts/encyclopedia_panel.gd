@@ -16,6 +16,7 @@ var view_box: SubViewportContainer
 var cat_btns: Array = []
 var item_btns: Array = []
 var t := 0.0
+var art_scroll: ScrollContainer
 
 
 func _ready() -> void:
@@ -36,8 +37,9 @@ func _ready() -> void:
 	body.add_theme_constant_override("separation", 14)
 	# entries
 	var lsc := ScrollContainer.new()
-	lsc.custom_minimum_size = Vector2(250, 520)
+	lsc.custom_minimum_size = Vector2(300, 520)
 	lsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	lsc.clip_contents = true
 	list_box = UI.column(2)
 	list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lsc.add_child(list_box)
@@ -49,6 +51,7 @@ func _ready() -> void:
 	article = UI.column(8)
 	article.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	asc.add_child(article)
+	art_scroll = asc
 	body.add_child(asc)
 	v.add_child(body)
 	v.add_child(UI.row([UI.button("Close", func(): queue_free()), UI.label("The grey line under each article gives the game's values; the text gives the historical ones.", 11, UI.MUTED)]))
@@ -147,6 +150,9 @@ func _pick_cat(i: int) -> void:
 	for k in items.size():
 		var b := UI.button(items[k].label, (func(j): _pick_item(j)).bind(k), true, 12)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.clip_text = true
+		b.custom_minimum_size.x = 290
+		b.tooltip_text = items[k].label
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		list_box.add_child(b)
 		item_btns.append(b)
@@ -217,6 +223,8 @@ func _pick_item(k: int) -> void:
 			var w: Dictionary = Encyclopedia.WEAPONS[it.key]
 			article.add_child(UI.label(w.title, 22))
 			article.add_child(UI.wrap(w.text, 740, 14))
+			if w.get("extra", "") == "spotting":
+				_spotting_guide()
 
 
 func _ship_article(id: String) -> void:
@@ -256,3 +264,199 @@ func _ship_article(id: String) -> void:
 	if T.get("dive_kn", 0.0) > 0.0:
 		line += " · submarine"
 	article.add_child(UI.wrap(line, 740, 12, UI.MUTED))
+	_spotting(id)
+
+
+# ---------- spotting and concealment: the game's own figures, read live from Data ----------
+
+const BAR_KM := 17.0      # the right-hand end of every spotting bar
+const BAR_W := 330.0
+
+
+## One labelled bar: a name, a bar to scale (km), the figure; `sub` = small grey note after it.
+func _bar(name: String, m: float, col: Color, sub := "") -> Control:
+	var r := HBoxContainer.new()
+	r.add_theme_constant_override("separation", 10)
+	var l := UI.label(name, 12)
+	l.custom_minimum_size = Vector2(250, 0)
+	l.clip_text = true
+	r.add_child(l)
+	var track := Control.new()
+	track.custom_minimum_size = Vector2(BAR_W, 14)
+	var bg := ColorRect.new()
+	bg.color = Color(1, 1, 1, 0.06)
+	bg.size = Vector2(BAR_W, 10)
+	bg.position = Vector2(0, 3)
+	track.add_child(bg)
+	var fg := ColorRect.new()
+	fg.color = col
+	fg.size = Vector2(clampf(m / 1000.0 / BAR_KM, 0.0, 1.0) * BAR_W, 10)
+	fg.position = Vector2(0, 3)
+	track.add_child(fg)
+	# tick every 5 km so bars can be read against each other
+	for k in range(5, int(BAR_KM), 5):
+		var tk := ColorRect.new()
+		tk.color = Color(1, 1, 1, 0.18)
+		tk.size = Vector2(1, 14)
+		tk.position = Vector2(BAR_W * k / BAR_KM, 1)
+		track.add_child(tk)
+	r.add_child(track)
+	r.add_child(UI.label("%.1f km" % (m / 1000.0), 12, UI.INK))
+	if sub != "":
+		r.add_child(UI.label(sub, 11, UI.MUTED))
+	return r
+
+
+## A colour key: two swatches with their meaning.
+func _key(a: Color, ta: String, b: Color, tb: String) -> Control:
+	var r := HBoxContainer.new()
+	r.add_theme_constant_override("separation", 6)
+	for p in [[a, ta], [b, tb]]:
+		var sw := ColorRect.new()
+		sw.color = p[0]
+		sw.custom_minimum_size = Vector2(18, 10)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		r.add_child(sw)
+		r.add_child(UI.label(p[1] + "     ", 11, UI.MUTED))
+	return r
+
+
+## The best night eyes among the other side's warships (the Japanese picked lookouts are x1.5).
+static func best_night_eye(nation: String) -> float:
+	var best := 1.0
+	for id in Data.TYPES:
+		var T: Dictionary = Data.TYPES[id]
+		if T.get("nation", "") != nation and T.get("role", "") == "warship" and not T.get("ground", false):
+			best = maxf(best, float(T.get("night_eye", 1.0)))
+	return best
+
+
+## Where a class ranks for being hard to see among the classes the encyclopedia lists: [rank, of].
+static func concealment_rank(id: String) -> Array:
+	var sv: float = Data.TYPES[id].get("size_vis", 1.0)
+	var n := 0
+	var below := 0
+	for k in Data.TYPES:
+		if Encyclopedia.has_ship(k):
+			n += 1
+			if float(Data.TYPES[k].get("size_vis", 1.0)) < sv:
+				below += 1
+	return [below + 1, n]
+
+
+func _spotting(id: String) -> void:
+	var T: Dictionary = Data.TYPES[id]
+	var W: Dictionary = Data.WEATHER
+	var sv: float = T.get("size_vis", 1.0)
+	var foe := "ijn" if T.get("nation", "us") == "us" else "us"
+	var eye := best_night_eye(T.get("nation", "us"))
+	article.add_child(UI.label("SPOTTING AND CONCEALMENT", 11, UI.BRASS))
+	var rk: Array = concealment_rank(id)
+	var size_word := "very small and low" if sv < 0.6 else ("small" if sv < 0.9 else ("destroyer-sized" if sv < 1.2 else ("large" if sv < 1.8 else "very large")))
+	article.add_child(UI.wrap("A %s target (size %.2f; a destroyer is 1.00). %s of %d classes for being hard to see." % [size_word, sv, _ordinal(rk[0]), rk[1]], 740, 12))
+	var hide := Color(0.31, 0.62, 0.5)
+	var seen := Color(0.89, 0.55, 0.3)
+	article.add_child(_key(seen, "how far off she is seen", hide, "how far she sees"))
+	var box := UI.column(3)
+	box.add_child(_bar("Enemy lookouts see her, clear day", W.clear.vis * sv, seen))
+	box.add_child(_bar("... overcast", W.overcast.vis * sv, seen))
+	box.add_child(_bar("... at night", W.night.vis * sv * eye, seen, "%s lookouts, eyes x%.1f" % ["Japanese" if foe == "ijn" else "US", eye]))
+	box.add_child(_bar("... in fog", W.fog.vis * sv, seen))
+	var gr := 0.0
+	for m in T.get("mounts", []):
+		var g: String = m.get("gun", T.get("gun", ""))
+		if Data.GUNS.has(g):
+			gr = maxf(gr, float(Data.GUNS[g].range_max))
+	if gr > 0.0:
+		box.add_child(_bar("After she fires (clear day, 20 s)", maxf(W.clear.vis * sv, minf(gr, W.clear.vis * 2.6)), seen, "gun smoke and flash"))
+	var ne: float = T.get("night_eye", 1.0)
+	box.add_child(_bar("Her lookouts see a destroyer at night", W.night.vis * ne, hide, "eyes x%.1f" % ne))
+	var rad: float = T.get("radar", 0.0)
+	if rad > 0.0:
+		box.add_child(_bar("Her radar holds a destroyer", rad, hide, "PT boat %.1f km, battleship %.1f km" % [rad * (0.55 + 0.45 * 0.5) / 1000.0, rad * (0.55 + 0.45 * 2.0) / 1000.0]))
+	article.add_child(box)
+	var notes := []
+	if rad <= 0.0 and not T.get("ground", false):
+		notes.append("no surface radar: she fights by eye")
+	var lamps := Searchlights.count(T) if T.get("role", "warship") == "warship" else 0
+	if lamps > 0:
+		notes.append("%d searchlight%s" % [lamps, "" if lamps == 1 else "s"])
+	if T.get("smoke", false):
+		notes.append("can lay a smoke screen")
+	if T.get("dive_kn", 0.0) > 0.0:
+		notes.append("submerged she is seen only by a periscope feather close by, and found by sonar")
+	if not notes.is_empty():
+		var nt: String = ", ".join(notes)
+		article.add_child(UI.wrap(nt.left(1).to_upper() + nt.substr(1) + ".", 740, 12, UI.MUTED))
+	article.add_child(UI.wrap("Half-scale game ranges, before rain squalls, land, fires, star shell and searchlights; see Weapons and gear: How ships are seen.", 740, 11, UI.MUTED))
+
+
+static func _ordinal(n: int) -> String:
+	if n == 1:
+		return "The hardest"
+	var suf := "th"
+	if n % 100 < 11 or n % 100 > 13:
+		suf = ["th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"][n % 10]
+	return "%d%s hardest" % [n, suf]
+
+
+## The tables under the "How ships are seen" article, from the live game constants.
+func _spotting_guide() -> void:
+	var W: Dictionary = Data.WEATHER
+	article.add_child(UI.label("HOW FAR A DESTROYER IS SEEN", 11, UI.BRASS))
+	var box := UI.column(3)
+	var seen := Color(0.89, 0.55, 0.3)
+	for k in ["clear", "overcast", "night", "fog"]:
+		box.add_child(_bar(W[k].name, W[k].vis, seen, "" if k != "night" else "Japanese lookouts %.1f km" % (W[k].vis * best_night_eye("us") / 1000.0)))
+	article.add_child(box)
+	article.add_child(UI.label("SIZE: HOW MUCH FARTHER OFF A SHIP IS SEEN THAN A DESTROYER", 11, UI.BRASS))
+	var ex := [["pt_elco", "PT boat"], ["daihatsu", "Landing barge"], ["fletcher", "Destroyer"], ["cleveland", "Light cruiser"], ["new_orleans", "Heavy cruiser"], ["iowa", "Battleship"], ["essex", "Fleet carrier"]]
+	var box2 := UI.column(3)
+	for e in ex:
+		var id: String = e[0]
+		if not Data.TYPES.has(id):
+			continue
+		var sv: float = Data.TYPES[id].get("size_vis", 1.0)
+		box2.add_child(_bar("%s  x%.2f" % [e[1], sv], W.clear.vis * sv, seen, Data.TYPES[id].name))
+	article.add_child(box2)
+	article.add_child(UI.label("THE RULES", 11, UI.BRASS))
+	var rules := [
+		"By day a ship that fires is seen out to the reach of the guns she fired (at most %.1f km) for %d seconds after the salvo; a burning ship is seen 15%% farther for each fire, up to 30%%." % [W.clear.vis * 2.6 / 1000.0, 20],
+		"At night and in fog a gun flash shows for 3 seconds: a 5-inch salvo %.1f km off, a 16-inch one %.1f km. Fires show at %.1f km and more; a ship under star shell is seen at 6 km." % [6.0, 6.0 * sqrt(2.6), 2.5],
+		"A ship in a searchlight beam is seen by the whole enemy side to %.0f km and is shot at much more accurately; the ship showing the light is seen to %.0f km, and her lookouts lose nothing, but the target's are dazzled." % [Searchlights.LIT_VIS / 1000.0, Searchlights.SOURCE_VIS / 1000.0],
+		"Rain squalls cut eyesight along any line that crosses them: x%.2f through 500 m of heavy rain, x%.2f through 1,500 m. Radar sees through rain, losing only %d%% of its range against a ship inside a squall." % [exp(-500.0 / Squalls.RAIN_M), exp(-1500.0 / Squalls.RAIN_M), int(round((1.0 - Squalls.RADAR_CLUTTER) * 100.0))],
+		"Radar range depends on the target: x%.2f against a PT boat, x1.00 a destroyer, x%.2f a battleship. Close under the land small craft are nearly lost in the land echo (x0.15 on the beach), destroyers partly (x0.55), big ships stand out (x0.85)." % [0.55 + 0.45 * 0.5, 0.55 + 0.45 * 2.0],
+		"High ground between two ships hides them from eyes, radar and searchlights. At night a dark hull close to a dark coast is seen up to 30% closer.",
+		"Ships in company share what they see by TBS radio, so every ship can shoot at a contact one ship holds. Enemies you lose stay on the plot as a fading last-known marker for 3 minutes.",
+		"A submerged submarine is invisible except for a periscope feather close by in daylight (700 m); sonar finds her.",
+	]
+	for r in rules:
+		article.add_child(UI.wrap("•  " + r, 740, 13))
+
+
+## Test hook (--encscroll=PX): scroll the article once it has been laid out.
+func scroll_article(px: int) -> void:
+	for i in 10:
+		await get_tree().process_frame
+	art_scroll.scroll_vertical = px
+
+
+## Test hook (--encall): open every article of every category once and report the count.
+func check_all() -> void:
+	var n := 0
+	for c in CATS.size():
+		_pick_cat(c)
+		for k in _items().size():
+			_pick_item(k)
+			n += 1
+			await get_tree().process_frame
+	print("ENCYCLOPEDIA checked %d articles" % n)
+	get_tree().quit()
+
+
+## Recording hook (--encglide=PX): after a moment, scroll the article smoothly down to PX.
+func glide_article(px: int) -> void:
+	for i in 45:
+		await get_tree().process_frame
+	var tw := create_tween()
+	tw.tween_property(art_scroll, "scroll_vertical", px, 2.2).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)

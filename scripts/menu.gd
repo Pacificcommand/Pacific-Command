@@ -41,6 +41,22 @@ func _ready() -> void:
 	Audio.ambience("clear", 0.6)
 	Audio.loop("fire", 0.0)
 	Audio.loop("plane", 0.0)
+	var ua: Array = Array(OS.get_cmdline_user_args())
+	if "--encyclopedia" in ua and not ua.any(func(x): return x.begins_with("--menushot=")):
+		# recording: open the encyclopedia on a chosen article and stay
+		var epr := EncyclopediaPanel.new()
+		ui.add_child(epr)
+		for c in ua:
+			if c.begins_with("--cat="):
+				epr.call_deferred("_pick_cat", int(c.split("=")[1]))
+			if c.begins_with("--item="):
+				epr.call_deferred("_pick_item", int(c.split("=")[1]))
+			if c.begins_with("--encglide="):
+				epr.call_deferred("glide_article", int(c.split("=")[1]))
+	if "--encall" in ua:
+		var epc := EncyclopediaPanel.new()
+		ui.add_child(epc)
+		epc.call_deferred("check_all")
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--menushot="):
 			if "--settings" in OS.get_cmdline_user_args():
@@ -51,6 +67,10 @@ func _ready() -> void:
 				for c in OS.get_cmdline_user_args():
 					if c.begins_with("--cat="):
 						ep.call_deferred("_pick_cat", int(c.split("=")[1]))
+					if c.begins_with("--encscroll="):
+						ep.call_deferred("scroll_article", int(c.split("=")[1]))
+					if c.begins_with("--item="):
+						ep.call_deferred("_pick_item", int(c.split("=")[1]))
 			_shot.call_deferred(a.split("=")[1])
 
 

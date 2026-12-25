@@ -272,6 +272,13 @@ class in the game (with a turning 3D model and the game's figures), the aircraft
 weapons and gear (guns, the Long Lance, radar, sonar, the torpedo scandal) and 25 battles
 of the Pacific war from Pearl Harbor to Tokyo Bay.
 
+Every ship article ends with **Spotting and concealment**: bars showing how far off enemy
+lookouts see her (clear, overcast, night, fog, and after she fires), how far her own
+lookouts and radar see, her searchlights and smoke, and where she ranks among all classes
+for being hard to see. **Weapons and gear > How ships are seen** explains the rules the game
+uses: weather, ship size, gun flashes, fires, star shell, searchlights, rain squalls, radar
+against small craft and under the land, and high ground blocking the view.
+
 ## Windows build and Steam
 `Project > Export > Windows Desktop` (or `tools\export_windows.bat`) makes a single
 `build/windows/PacificCommand.exe`. `docs/STEAM.md` has the whole Steam checklist:
