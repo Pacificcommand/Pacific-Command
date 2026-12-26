@@ -11,7 +11,9 @@ const SPEEDS := [0.0, 1.0, 4.0, 24.0]
 const ENGAGE_NM := 40.0              # close enough to open a battle
 const MEET_NM := 25.0                # groups this close fight each other
 const PORT_NM := 70.0
-const MAX_GROUPS := 7                # per side
+const MAX_GROUPS := 7                # per side, at sea (guards apart)
+const MAX_GUARDS := 4                # island guards per side
+const MAX_AT_SEA := 120.0            # days: a group still at sea after this makes port off the map
 const KIND_LABEL := {"convoy": "Convoy", "express": "Tokyo Express", "taskforce": "Task force", "carriers": "Carrier force", "barges": "Barge traffic", "sub": "Submarine", "patrol": "Patrol", "boats": "Torpedo boats", "picket": "Picket boats"}
 
 var C: Dictionary                     # Game.campaign
@@ -77,6 +79,23 @@ func _ready() -> void:
 			_test_dock(a.split("=")[1])
 		if a.begins_with("--campaigntest="):
 			_campaign_test.call_deferred(float(a.split("=")[1]))
+		if a.begins_with("--routetest="):
+			# test: the sea route between pairs of points (lon,lat,lon,lat[;...])
+			for q in a.split("=")[1].split(";"):
+				var v := q.split(",")
+				var t0 := Time.get_ticks_usec()
+				var rt := Geo.sea_route(float(v[0]), float(v[1]), float(v[2]), float(v[3]))
+				var o := {"lon": float(v[0]), "lat": float(v[1])}
+				var trail := []
+				for h in 400:
+					if _advance(o, [float(v[2]), float(v[3])], 12.0):
+						trail.append("arrived h%d" % h)
+						break
+					if h % 25 == 0:
+						trail.append("%.2f,%.2f" % [o.lon, o.lat])
+				print("SAIL ", " ".join(trail))
+				print("ROUTE %s: %d points, %.1f ms, start on land %s: %s" % [q, rt.size(), (Time.get_ticks_usec() - t0) / 1000.0, str(Geo.on_land(float(v[0]), float(v[1]))), str(rt)])
+			get_tree().quit()
 
 
 ## Older campaign saves get the new fields.
@@ -193,18 +212,84 @@ func _campaign_test(days: float) -> void:
 				if C.islands.has(iid):
 					_capture(iid, "us", "Test")
 	var end: float = C.day + days
+	# health report: where each group was a few days ago, fights per pair of groups, island changes
+	var trail := {}            # group id -> [[day, lon, lat], ...] (one a day)
+	var pair_n := {}           # "us_id/ijn_id" -> fights
+	var stuck := {}            # group id -> name, reported once
+	var n_fights := 0
+	var flips := 0
+	var owners := {}
+	for iid in C.islands:
+		owners[iid] = C.islands[iid].side
+	var ages := []
 	while C.day < end:
 		var d0 := int(C.day)
 		C.day += 1.0 / 24.0
 		_move_groups(1.0)
+		for a in OS.get_cmdline_user_args():
+			if a.begins_with("--trackgroup="):
+				for g in C.groups:
+					if g.name == a.split("=")[1]:
+						print("TRACK %.2f %s %.2f,%.2f dest=%s state=%s stall=%s route=%d fight=%s" % [C.day, g.name, g.lon, g.lat, str(g.dest), g.state, str(g.get("stall")), g.get("route", []).size(), g.get("fight", "")])
+		var before := {}
+		for f in C.fights:
+			before[f.id] = true
 		_tick_hour()
+		for f in C.fights:
+			if not before.has(f.id):
+				n_fights += 1
+				var k: String = f.us + "/" + f.ijn
+				pair_n[k] = int(pair_n.get(k, 0)) + 1
 		if int(C.day) != d0:
 			_tick_day()
 			_reinforce_islands()
 			_jp_counterattack()
 			_radar_islands()
+			for iid in C.islands:
+				if C.islands[iid].side != owners[iid]:
+					flips += 1
+					owners[iid] = C.islands[iid].side
+			for g in C.groups:
+				var tr: Array = trail.get(g.id, [])
+				tr.append([C.day, g.lon, g.lat])
+				if tr.size() > 6:
+					tr.pop_front()
+				trail[g.id] = tr
+				# stuck: under way (not fighting, guarding or besieging) but hardly moved in five days
+				if tr.size() == 6 and g.state == "sail" and g.dest != null and not g.has("guard") and not stuck.has(g.id):
+					var far := 0.0
+					for q in tr:
+						far = maxf(far, War.dist_nm(tr[0][1], tr[0][2], q[1], q[2]))
+					if far < 20.0:
+						stuck[g.id] = "%s (%s, %s) at %.1f,%.1f bound %.1f,%.1f" % [g.name, g.side, g.kind, g.lon, g.lat, g.dest[0], g.dest[1]]
+						if "--stuckdebug" in OS.get_cmdline_user_args(): print("STUCK ", g.name, " trail=", tr, " route=", g.get("route"), " to=", g.get("route_to"), " stall=", g.get("stall"), " best=", g.get("best"), " fail=", g.get("route_fail", false), " kn=", g.kn, " state=", g.state)
+			if int(C.day) % 60 == 0:
+				var nu := 0
+				var nj := 0
+				var ng := 0
+				var iu := 0
+				for g in C.groups:
+					if g.side == "us": nu += 1
+					else: nj += 1
+					if g.has("guard"): ng += 1
+				for iid in C.islands:
+					if C.islands[iid].side == "us": iu += 1
+				print("HEALTH %s day %d: groups us %d ijn %d (guards %d), fights %d, islands ours %d/%d, shift %.1f" % [War.date_str(int(C.day)), int(C.day), nu, nj, ng, n_fights, iu, C.islands.size(), C.shift])
 		if card != null:
 			_close_card()
+	for g in C.groups:
+		ages.append(C.day - float(g.get("born", C.day)))
+	ages.sort()
+	var worst := 0
+	var worst_k := ""
+	for k in pair_n:
+		if int(pair_n[k]) > worst:
+			worst = int(pair_n[k]); worst_k = k
+	print("HEALTH planned on a new course %d" % _rt_plan)
+	print("HEALTH sea routes %d (failed %d), %.1f s, %d cells searched" % [Geo.route_calls, Geo.route_fails, Geo.route_usec / 1e6, Geo.route_nodes])
+	print("HEALTH fights %d, pairs %d, most fights between one pair %d (%s), island changes %d" % [n_fights, pair_n.size(), worst, worst_k, flips])
+	print("HEALTH stuck groups %d: %s" % [stuck.size(), "; ".join(stuck.values().slice(0, 8))])
+	print("HEALTH oldest groups (days at sea): %s" % ", ".join(C.groups.map(func(g): return "%s %.0f" % [g.name, C.day - float(g.get("born", C.day))]).slice(0, 14)))
 	for iid in C.islands:
 		var st: Dictionary = C.islands[iid]
 		print("%-13s %-3s tier %d  batteries %d  fleet %s  airfield %s/%d  %s" % [iid, st.side, island_tier(iid), int(st.garrison), _describe(st.get("fleet", [])),
@@ -379,6 +464,7 @@ func _film_start() -> void:
 			var d: PackedStringArray = a.split("=")[1].split(",")
 			C.attached = ""; C.intercept = ""
 			C.dest = [float(d[0]), float(d[1])]
+			_plan_route(C, C.dest, War.dist_nm(C.lon, C.lat, C.dest[0], C.dest[1]))
 	if not "--filmcard" in OS.get_cmdline_user_args() and card != null:
 		_close_card()
 	_refresh_top()
@@ -726,6 +812,8 @@ func _dest_name(g: Dictionary) -> String:
 
 func _set_dest(lon: float, lat: float) -> void:
 	C.dest = [lon, lat]
+	# the way round any land in between, so the course drawn on the chart is the one sailed
+	_plan_route(C, C.dest, War.dist_nm(C.lon, C.lat, lon, lat))
 	if speed_i == 0:
 		speed_i = 1
 
@@ -1035,6 +1123,11 @@ func _move_groups(hours: float) -> void:
 		if _advance(g, g.dest, step):
 			g.dest = null
 			g.arrived = true
+		elif g.get("route_fail", false) and float(g.get("stall", 0.0)) > 100.0:
+			# no way by sea from here: call it there (it turns for home, or makes port)
+			g.erase("route_fail")
+			g.dest = null
+			g.arrived = true
 
 
 ## Move something with lon/lat toward a destination, steering round land. Returns true on arrival.
@@ -1043,7 +1136,35 @@ func _advance(o: Dictionary, dest: Array, step: float) -> bool:
 	var d := War.dist_nm(o.lon, o.lat, dest[0], dest[1])
 	if d <= step:
 		o.lon = dest[0]; o.lat = dest[1]
+		o.erase("route"); o.erase("route_to"); o.erase("stall")
 		return true
+	# a sea route round the land when the straight track is blocked (Geo.sea_route)
+	_plan_route(o, dest, d)
+	if o.has("route"):
+		var r: Array = o.route
+		while not r.is_empty() and War.dist_nm(o.lon, o.lat, r[0][0], r[0][1]) <= maxf(step, 6.0) and r.size() > 1:
+			o.lon = r[0][0]; o.lat = r[0][1]
+			r.pop_front()
+			o.erase("best")
+			return false
+		if r.size() > 1:
+			dest = r[0]
+			d = War.dist_nm(o.lon, o.lat, dest[0], dest[1])
+	# no headway for a long while (boxed in behind a cape): look for a way round
+	if d < float(o.get("best", 1e9)) - 0.5:
+		o.best = d
+		o.stall = 0.0
+	else:
+		o.stall = float(o.get("stall", 0.0)) + step
+		if float(o.stall) > 120.0 and not o.has("route_fail"):
+			var rt := Geo.sea_route(o.lon, o.lat, o.route_to[0] if o.has("route_to") else dest[0], o.route_to[1] if o.has("route_to") else dest[1])
+			if rt.is_empty():
+				o.route_fail = true
+			else:
+				o.route = rt
+				o.route_to = rt[rt.size() - 1]
+			o.stall = 0.0
+			o.erase("best")
 	var dx: float = (dest[0] - o.lon) * cos(deg_to_rad(o.lat))
 	var dy: float = dest[1] - o.lat
 	var course := atan2(dx, dy)
@@ -1082,6 +1203,28 @@ func _advance(o: Dictionary, dest: Array, step: float) -> bool:
 # counterattacks when it has the ships. Take every island to win.
 
 const TOKYO := [139.7, 35.7]
+## Japanese counter-landings by year: [days between, min, max] and the margin over the defence it needs.
+const COUNTER_TEMPO := {1941: [18.0, 30.0, 1.3], 1942: [18.0, 30.0, 1.3], 1943: [40.0, 60.0, 2.0], 1944: [75.0, 110.0, 2.6], 1945: [0.0, 0.0, 9.0]}
+
+
+## Plan (or keep) a sea route to dest. A destination that only moves a little (a hunter closing on a
+## moving group) keeps the route and just moves its last point.
+var _rt_plan := 0
+func _plan_route(o: Dictionary, dest: Array, d: float) -> void:
+	var to = o.get("route_to", null)
+	if to != null and War.dist_nm(to[0], to[1], dest[0], dest[1]) < 1.0:
+		return
+	if to != null and o.has("route") and War.dist_nm(to[0], to[1], dest[0], dest[1]) < 60.0 and not o.route.is_empty():
+		o.route[o.route.size() - 1] = [dest[0], dest[1]]
+		o.route_to = [dest[0], dest[1]]
+		return
+	o.erase("route"); o.erase("route_fail"); o.erase("best"); o.stall = 0.0
+	o.route_to = [dest[0], dest[1]]
+	if d > 30.0 and Geo.track_blocked(o.lon, o.lat, dest[0], dest[1]):
+		_rt_plan += 1
+		var rt := Geo.sea_route(o.lon, o.lat, dest[0], dest[1])
+		if not rt.is_empty():
+			o.route = rt
 const FORTRESS := ["rabaul", "truk"]            # Japan's great bases: one tier harder
 const RADAR_NM := 300.0                        # what a radar station on a captured island sees
 const TIER_NAME := ["", "Outer island: lightly held", "Forward base: a cruiser and destroyers", "Fortified base: heavy cruisers", "Inner defence ring: battleships", "The last line before Japan"]
@@ -1453,7 +1596,13 @@ func _defend_island(sg: Dictionary) -> void:
 func _jp_counterattack() -> void:
 	if C.get("war_over", false) or C.day < float(C.get("jp_counter_t", 0.0)):
 		return
-	C.jp_counter_t = C.day + _rng.randf_range(18.0, 30.0)
+	# Japan's counter-landings follow its fortunes: often in 1942 (Guadalcanal), rarer and needing a
+	# bigger margin as its fleet wore down, none from 1945 (it no longer had the shipping)
+	var yr := War.year_of(int(C.day))
+	var tempo: Array = COUNTER_TEMPO.get(yr, COUNTER_TEMPO[1945])
+	if tempo[0] <= 0.0:
+		return
+	C.jp_counter_t = C.day + _rng.randf_range(tempo[0], tempo[1])
 	for g in C.groups:
 		if g.side == "ijn" and g.has("assault"):
 			return               # one at a time
@@ -1475,7 +1624,7 @@ func _jp_counterattack() -> void:
 			best_d = d; best = iid; best_base = home
 	if best == "":
 		return
-	var need := _def_strength(best) * 1.3
+	var need := _def_strength(best) * float(tempo[2])
 	var isl2: Dictionary = Geo.ISLANDS[best]
 	var g := {}
 	for k in 4:
@@ -1564,6 +1713,7 @@ func _capture(iid: String, side: String, who: String) -> void:
 	var sgc = _siege_of(iid)
 	if sgc != null:
 		C.sieges.erase(sgc)
+	_tidy_groups()
 	if isl.base != "":
 		C.base_owner[isl.base] = side
 	if isl.key:
@@ -1585,12 +1735,37 @@ func _capture(iid: String, side: String, who: String) -> void:
 				g.leg = 1
 
 
+## Groups left fighting a battle or besieging an island that is no longer there (decided another
+## way, or taken from under them) are under way again, homeward.
+func _tidy_groups() -> void:
+	var fights := {}
+	for f in C.fights:
+		fights[f.id] = true
+	var sieges := {}
+	for sg in C.sieges:
+		sieges[sg.id] = true
+	for g in C.groups:
+		if g.state == "fight" and not fights.has(g.get("fight", "")):
+			g.state = "sail"; g.fight = ""
+			if g.has("orig_dest"):
+				g.dest = g.orig_dest; g.erase("orig_dest")
+			if g.dest == null:
+				_send_home(g)
+		elif g.state == "siege" and not sieges.has(g.get("siege", "")):
+			g.state = "sail"
+			g.erase("siege"); g.erase("assault")
+			_send_home(g)
+		elif g.state == "sail" and g.dest == null and not g.get("arrived", false):
+			_send_home(g)
+
+
 ## Garrisons dig in over time (one battery a month, up to the island's full strength).
 func _grow_garrisons() -> void:
 	for iid in C.islands:
 		var st: Dictionary = C.islands[iid]
 		var mx: int = maxi(int(Geo.ISLANDS[iid].garrison), mini(6, island_tier(iid) + 1)) if st.side == "ijn" else mini(4, 1 + int(island_tier(iid) / 2))
-		if st.garrison < mx and C.day - float(st.get("grow", C.day)) > 30.0:
+		# the Marines and Seabees dig in faster than a Japanese garrison is built up
+		if st.garrison < mx and C.day - float(st.get("grow", C.day)) > (20.0 if st.side == "us" else 30.0):
 			st.garrison += 1
 			st.grow = C.day
 
@@ -1608,7 +1783,8 @@ func _history_captures() -> void:
 		var z: Dictionary = War.ZONES[isl.zone]
 		if isl.base != "" and War.BASES[isl.base].side == "us" and War.BASES[isl.base].from >= 0 and C.day >= War.BASES[isl.base].from:
 			continue
-		if int(z.jp) >= 0 and C.day >= int(z.jp) and (int(z.us) < 0 or C.day < int(z.us) - C.shift) and not C.zone_owner.has(isl.zone):
+		# (the zone counts as untouched until the player's side takes it; Japan taking its key island first does not spare the rest)
+		if int(z.jp) >= 0 and C.day >= int(z.jp) and (int(z.us) < 0 or C.day < int(z.us) - C.shift) and C.zone_owner.get(isl.zone, "ijn") != "us":
 			_capture(iid, "ijn", "The Japanese")
 			st.garrison = isl.garrison
 
@@ -1654,6 +1830,10 @@ func _assault_arrived(g: Dictionary) -> bool:
 		return false
 	if _siege_of(iid) == null:
 		_start_siege(iid, g)
+	else:
+		# somebody is already fighting for it: this force has nothing to land on, and goes home
+		g.erase("assault")
+		_send_home(g)
 	return true
 
 
@@ -1664,17 +1844,34 @@ func _tick_hour() -> void:
 	# groups that have arrived go into port (or turn for home from a patrol area)
 	var keep := []
 	for g in C.groups:
+		# a group that has somehow been at sea for months makes port off the map
+		if not g.has("guard") and g.state == "sail" and g.id != C.attached and g.id != C.intercept \
+				and C.day - float(g.get("born", C.day)) > MAX_AT_SEA:
+			if g.id == selected:
+				selected = ""
+			continue
 		if g.get("arrived", false) and g.has("assault"):
 			g.arrived = false
 			if _assault_arrived(g):
 				keep.append(g)
 				continue
+		if g.get("arrived", false) and g.has("guard") and C.day - float(g.get("born", C.day)) > float(g.get("tour", 35.0)):
+			# a guard's tour is over: home, and the island waits for its relief
+			g.erase("guard")
+			_send_home(g)
+			if g.side == "us":
+				_log("%s is relieved and turns for %s." % [g.name, g.home])
+			keep.append(g)
+			continue
 		if g.get("arrived", false) and g.has("guard"):
 			# guards loiter around their island
 			g.arrived = false
 			var gi: Dictionary = Geo.ISLANDS[g.guard]
 			var a := _rng.randf() * TAU
 			g.dest = [gi.lon + cos(a) * 0.5, gi.lat + sin(a) * 0.5]
+			if Geo.on_land(g.dest[0], g.dest[1]):
+				var sp := Geo.sea_point(g.dest[0], g.dest[1])
+				g.dest = sp if not sp.is_empty() else [gi.lon, gi.lat]
 			keep.append(g)
 			continue
 		if g.get("arrived", false):
@@ -1702,6 +1899,8 @@ func _tick_hour() -> void:
 	var n_us := 0
 	var n_ijn := 0
 	for g in C.groups:
+		if g.has("guard"):
+			continue
 		if g.side == "us": n_us += 1
 		else: n_ijn += 1
 	if n_us < MAX_GROUPS and _rng.randf() < 0.10:
@@ -1719,6 +1918,8 @@ func _tick_hour() -> void:
 
 	_grow_garrisons()
 	_spawn_guards()
+	if int(C.day * 24.0) % 24 == 0:
+		_tidy_groups()
 
 
 func _tick_day() -> void:
@@ -1873,6 +2074,12 @@ func _spawn_group(side: String, anywhere: bool) -> void:
 				to_base = true
 			else:
 				kind = "express" if side == "ijn" else "patrol"
+	if not to_base and Geo.on_land(dest[0], dest[1]):
+		# a point in the zone that fell on land (New Guinea, New Britain): the nearest sea instead
+		var sp := Geo.sea_point(dest[0], dest[1])
+		if sp.is_empty():
+			return
+		dest = sp
 	var route := War.dist_nm(hb.lon, hb.lat, dest[0], dest[1])
 	if route > 3200.0 or route < 30.0:
 		return
@@ -2179,9 +2386,9 @@ func _spawn_guards() -> void:
 	var side: String = C.islands[iid].side
 	var n_side := 0
 	for g in C.groups:
-		if g.side == side:
+		if g.side == side and g.has("guard"):
 			n_side += 1
-	if n_side >= MAX_GROUPS + 2:
+	if n_side >= MAX_GUARDS:
 		return
 	var isl: Dictionary = Geo.ISLANDS[iid]
 	var year := War.year_of(int(C.day))
@@ -2193,6 +2400,7 @@ func _spawn_guards() -> void:
 	if g.is_empty():
 		return
 	g.guard = iid
+	g.tour = _rng.randf_range(25.0, 45.0)
 	g.lon = isl.lon + 0.4; g.lat = isl.lat - 0.2
 	# a short place name for the guard or patrol (the full one is on the island itself)
 	var short: String = isl.base if isl.base != "" else isl.name.get_slice(" (", 0).get_slice(" and ", 0)
@@ -2212,6 +2420,8 @@ func _compass(lon1: float, lat1: float, lon2: float, lat2: float) -> String:
 func _hunt() -> void:
 	for g in C.groups:
 		if g.state != "sail" or g.kind in ["convoy", "barges", "sub", "carriers", "picket"]:
+			continue
+		if C.day < float(g.get("retire", 0.0)):
 			continue
 		var best = null
 		var bd := 150.0
@@ -2306,14 +2516,42 @@ func _resolve_fights() -> void:
 		for g in [gu, gj]:
 			g.state = "sail"
 			g.fight = ""
-			g.truce = C.day + 0.6     # they have lost touch; no second round for a while
+			g.truce = C.day + 1.5     # they have lost touch; no second round for a while
 			if g.has("orig_dest"):
 				g.dest = g.orig_dest
 				g.erase("orig_dest")
+		# the side that came off worse (or the weaker, if nobody did) breaks away for home;
+		# a guard that does is driven off its island
+		var su2 := Missions.group_strength(gu.ships)
+		var sj2 := Missions.group_strength(gj.ships)
+		var loser = gu if (lost_us.size() > lost_jp.size() or (lost_us.size() == lost_jp.size() and su2 < sj2)) else gj
+		if not loser.ships.is_empty() and not loser.has("assault"):
+			if loser.has("guard"):
+				loser.erase("guard")
+			_send_home(loser)
+			loser.retire = C.day + 3.0      # no hunting on the way home
 	C.fights = keep
 	C.groups = C.groups.filter(func(g): return not g.ships.is_empty())
 	if C.attached != "" and _group(C.attached) == null:
 		C.attached = ""
+
+
+## Turn a group for the nearest port its side holds (its own home if that is still ours).
+func _send_home(g: Dictionary) -> void:
+	var home: String = g.get("home", "")
+	if home == "" or not War.BASES.has(home) or _base_side(home) != g.side:
+		home = ""
+		var bd := 1e9
+		for nm in _active_bases(g.side):
+			var d := War.dist_nm(g.lon, g.lat, War.BASES[nm].lon, War.BASES[nm].lat)
+			if d < bd:
+				bd = d; home = nm
+	if home == "":
+		return
+	g.home = home
+	g.erase("orig_dest")
+	g.dest = [War.BASES[home].lon, War.BASES[home].lat]
+	g.leg = 1
 
 
 ## Remove sunk ships from a group; p is the chance each ship is lost (scaled by its size).
@@ -3105,11 +3343,23 @@ func _draw_map() -> void:
 	var moving: bool = SPEEDS[speed_i] > 0.0 and (C.dest != null or C.attached != "")
 	if C.dest != null and C.attached == "":
 		var dp := _to_px(C.dest[0], C.dest[1])
-		var dv := dp - pp
-		if dv.length() > 20.0:
-			ph = fposmod(atan2(dv.x, -dv.y), TAU)
-			map.draw_line(pp, dp, Color(0, 0, 0, 0.35), 5.0, true)
-			_dashed_line(pp, dp, Color(WT.ACCENT, 0.95), 2.5, 12.0)
+		# the course: through the waypoints of a sea route round the land, else straight
+		var path := [pp]
+		if C.has("route") and C.get("route_to") != null and War.dist_nm(C.route_to[0], C.route_to[1], C.dest[0], C.dest[1]) < 1.0:
+			for w in C.route:
+				path.append(_to_px(w[0], w[1]))
+		else:
+			path.append(dp)
+		var dv: Vector2 = path[1] - pp
+		if (dp - pp).length() > 20.0:
+			if dv.length() > 1.0:
+				ph = fposmod(atan2(dv.x, -dv.y), TAU)
+			for i in path.size() - 1:
+				map.draw_line(path[i], path[i + 1], Color(0, 0, 0, 0.35), 5.0, true)
+			for i in path.size() - 1:
+				_dashed_line(path[i], path[i + 1], Color(WT.ACCENT, 0.95), 2.5, 12.0)
+			for i in range(1, path.size() - 1):
+				map.draw_circle(path[i], 3.0, Color(WT.ACCENT, 0.8))
 			map.draw_arc(dp, 8.0, 0, TAU, 24, WT.ACCENT, 2.0, true)
 			map.draw_circle(dp, 2.5, WT.ACCENT)
 	elif C.attached != "":

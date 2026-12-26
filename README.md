@@ -27,9 +27,14 @@ flag and have coastal batteries. Drive off the guard fleet, then assault: a bomb
 action on a map shaped like the real island, batteries that shoot back; silence them and the
 flag changes. A captured island spots for you, its base is yours, and a key island brings its
 whole sea zone. Both AIs land on weakly held islands at the front and take them back when
-they can; garrisons dig in a battery a month. Japanese torpedo-boat sections, picket boats
+they can; garrisons dig in a battery a month (our Marines faster). Japan counter-lands often
+in 1942, rarely by 1944 and not at all in 1945. A group that comes off worse in a fight
+breaks away for home, and a guard that does leaves its island open; guards serve a tour of
+a month or so and are relieved. Japanese torpedo-boat sections, picket boats
 and barge columns are the common small fry for a young PT skipper; everything grows as
-the war goes on. The map has real coastlines and islands and ships steer round them.
+the war goes on. The map has real coastlines and islands, and every ship (yours included) plots a sea route
+round the land: click beyond an island and the dashed course on the chart shows the way
+round it, through the straits.
 In a friendly port you repair, refit, request a new command and **recruit
 ships for your squadron with reputation**; they sail with you and fight under your
 orders until they are sunk. Click the sea to set a course, run the clock (pause / 1 h

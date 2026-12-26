@@ -148,10 +148,20 @@ static func lon_fix(lon: float) -> float:
 
 
 ## Is this map point on land (coastline polygons or island dots)?
+static var _boxes := []          # [Rect2 in fixed lon/lat, polygon] per LAND entry
+
+
 static func on_land(lon: float, lat: float) -> bool:
-	for nm in LAND:
-		var poly: Array = LAND[nm]
-		if _in_poly(lon, lat, poly):
+	if _boxes.is_empty():
+		for nm in LAND:
+			var poly: Array = LAND[nm]
+			var r := Rect2(Vector2(lon_fix(poly[0][0]), poly[0][1]), Vector2.ZERO)
+			for q in poly:
+				r = r.expand(Vector2(lon_fix(q[0]), q[1]))
+			_boxes.append([r.grow(0.01), poly])
+	var pt := Vector2(lon, lat)
+	for bx in _boxes:
+		if bx[0].has_point(pt) and _in_poly(lon, lat, bx[1]):
 			return true
 	for d in DOTS:
 		var dl: float = lon_fix(d[0])
@@ -182,3 +192,270 @@ static func track_blocked(lon1: float, lat1: float, lon2: float, lat2: float) ->
 		if on_land(lon1 + (lon2 - lon1) * k, lat1 + (lat2 - lat1) * k):
 			return true
 	return false
+
+
+# ---------------------------------------------------------------- sea routes
+# Groups on the operations map steer for their destination and dodge land a few miles ahead,
+# which cannot get round a big island or out of a bay (a convoy at Rabaul bound for Milne Bay
+# sat against New Britain for 600 days in a long test). sea_route finds a way by open water on a
+# quarter-degree grid (A*, cells tested lazily against LAND and kept), then cuts the corners
+# wherever the straight track is clear. Returns the waypoints after the start, ending at the
+# destination, or [] when there is no way.
+
+const GRID_DEG := 0.25
+const GRID_LON0 := 60.0
+const GRID_LAT0 := -60.0
+const GRID_W := 768                # (252 - 60) / 0.25
+const GRID_H := 488                # (62 + 60) / 0.25
+const ROUTE_MAX_NODES := 30000
+static var _cells := PackedByteArray()      # 0 unknown, 1 sea, 2 land
+static var _g_cost := PackedFloat32Array()  # A* scratch, one per cell
+static var _came := PackedInt32Array()
+static var _no_way := {}                    # start cell * cells + goal cell -> true: searched, no route
+
+
+## The nearest open sea to a point on land (a sea cell's centre), or [] if there is none within 3 degrees.
+static func sea_point(lon: float, lat: float) -> Array:
+	var c := _cell_of(lon, lat)
+	if _cell_sea(c.x, c.y) and not on_land(lon, lat):
+		return [lon, lat]
+	for r in range(1, 13):
+		var best := Vector2i(-1, -1)
+		var bd := 1e9
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) == r and _cell_sea(c.x + dx, c.y + dy):
+					var dd := float(dx * dx + dy * dy)
+					if dd < bd:
+						bd = dd; best = Vector2i(c.x + dx, c.y + dy)
+		if best.x >= 0:
+			var p := _cell_pos(best)
+			return [p.x, p.y]
+	return []
+
+
+static func _cell_sea(cx: int, cy: int) -> bool:
+	if cx < 0 or cy < 0 or cx >= GRID_W or cy >= GRID_H:
+		return false
+	if _cells.is_empty():
+		_cells.resize(GRID_W * GRID_H)
+	var i := cy * GRID_W + cx
+	if _cells[i] == 0:
+		var lon := GRID_LON0 + (cx + 0.5) * GRID_DEG
+		var lat := GRID_LAT0 + (cy + 0.5) * GRID_DEG
+		_cells[i] = 2 if on_land(lon, lat) else 1
+	return _cells[i] == 1
+
+
+static func _cell_of(lon: float, lat: float) -> Vector2i:
+	return Vector2i(clampi(int((lon_fix(lon) - GRID_LON0) / GRID_DEG), 0, GRID_W - 1), clampi(int((lat - GRID_LAT0) / GRID_DEG), 0, GRID_H - 1))
+
+
+static func _cell_pos(c: Vector2i) -> Vector2:
+	return Vector2(GRID_LON0 + (c.x + 0.5) * GRID_DEG, GRID_LAT0 + (c.y + 0.5) * GRID_DEG)
+
+
+## Nearest sea cell to a cell (harbours sit on the coast, so the port's own cell may be land).
+static func _sea_near(c: Vector2i) -> Vector2i:
+	if _cell_sea(c.x, c.y):
+		return c
+	for r in range(1, 6):
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) == r and _cell_sea(c.x + dx, c.y + dy):
+					return Vector2i(c.x + dx, c.y + dy)
+	return c
+
+
+static var route_calls := 0
+static var route_fails := 0
+static var route_usec := 0
+static var route_nodes := 0
+
+
+static func sea_route(lon0: float, lat0: float, lon1: float, lat1: float) -> Array:
+	var t0 := Time.get_ticks_usec()
+	var out := _sea_route(lon0, lat0, lon1, lat1)
+	route_calls += 1
+	route_usec += Time.get_ticks_usec() - t0
+	if out.is_empty():
+		route_fails += 1
+	return out
+
+
+## Sea cells within r of a cell, nearest first (a coast can wall a cell or two of sea into a pocket).
+static func _seas_near(c: Vector2i, r: int) -> Array:
+	var out := []
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if _cell_sea(c.x + dx, c.y + dy):
+				out.append([dx * dx + dy * dy, (c.y + dy) * GRID_W + c.x + dx])
+	out.sort_custom(func(a, b): return a[0] < b[0])
+	return out.map(func(e): return e[1])
+
+
+static func _sea_route(lon0: float, lat0: float, lon1: float, lat1: float) -> Array:
+	var s := _sea_near(_cell_of(lon0, lat0))
+	var t := _sea_near(_cell_of(lon1, lat1))
+	if s == t:
+		return [[lon1, lat1]]
+	# any sea cell close by the start (or the goal) will do: try the start's nearest few until one is open water
+	var goals := {}
+	for gi in _seas_near(t, 2):
+		goals[gi] = true
+	goals[t.y * GRID_W + t.x] = true
+	var starts := _seas_near(_cell_of(lon0, lat0), 3).slice(0, 6)
+	if starts.is_empty():
+		starts = [s.y * GRID_W + s.x]
+	for st in starts:
+		var r := _search(lon0, lat0, lon1, lat1, Vector2i(st % GRID_W, st / GRID_W), t, goals)
+		if not r.is_empty():
+			return r
+		if route_last_n > 400:
+			break             # a real search came up empty, not a pocket: there is no way
+	return []
+
+
+static var route_last_n := 0
+
+
+static func _search(lon0: float, lat0: float, lon1: float, lat1: float, s: Vector2i, t: Vector2i, goals: Dictionary) -> Array:
+	route_last_n = 0
+	var pair := (s.y * GRID_W + s.x) * GRID_W * GRID_H + t.y * GRID_W + t.x
+	if _no_way.has(pair):
+		return []
+	if _g_cost.size() != GRID_W * GRID_H:
+		_g_cost.resize(GRID_W * GRID_H)
+		_came.resize(GRID_W * GRID_H)
+	_g_cost.fill(1e9)
+	var g_cost := _g_cost
+	var came := _came
+	var heap: Array = []          # binary heap of [f, cell index]
+	var tlat := GRID_LAT0 + (t.y + 0.5) * GRID_DEG
+	const HW := 1.4               # heuristic weight: a little greedy, much faster; the corners are cut afterwards
+	var si: int = s.y * GRID_W + s.x
+	var ti: int = t.y * GRID_W + t.x
+	g_cost[si] = 0.0
+	var hc0 := cos(deg_to_rad((GRID_LAT0 + (s.y + 0.5) * GRID_DEG + tlat) * 0.5))
+	_heap_push(heap, [Vector2((s.x - t.x) * hc0, s.y - t.y).length() * GRID_DEG * HW, si])
+	var dxs := [1, -1, 0, 0, 1, 1, -1, -1]
+	var dys := [0, 0, 1, -1, 1, -1, 1, -1]
+	var n := 0
+	var found := false
+	while not heap.is_empty() and n < ROUTE_MAX_NODES:
+		var top: Array = _heap_pop(heap)
+		var ci: int = top[1]
+		if goals.has(ci):
+			found = true
+			ti = ci
+			break
+		var gc: float = g_cost[ci]
+		if top[0] - gc > 1e8:
+			continue
+		n += 1
+		var cx: int = ci % GRID_W
+		var cy: int = ci / GRID_W
+		var clat := GRID_LAT0 + (cy + 0.5) * GRID_DEG
+		var cl := cos(deg_to_rad(clat))
+		var hc := cos(deg_to_rad((clat + tlat) * 0.5))
+		for k8 in 8:
+			var ddx: int = dxs[k8]
+			var ddy: int = dys[k8]
+			var nx := cx + ddx
+			var ny := cy + ddy
+			var ni := ny * GRID_W + nx
+			if not goals.has(ni) and not _cell_sea(nx, ny):
+				continue
+			# no cutting a corner of land between two diagonal cells
+			if ddx != 0 and ddy != 0 and not (_cell_sea(cx + ddx, cy) or _cell_sea(cx, cy + ddy)):
+				continue
+			var ng: float = gc + (sqrt(cl * cl + 1.0) if ddx != 0 and ddy != 0 else (cl if ddx != 0 else 1.0)) * GRID_DEG
+			if ng < g_cost[ni]:
+				g_cost[ni] = ng
+				came[ni] = ci
+				var hx := float(nx - t.x) * hc
+				var hy := float(ny - t.y)
+				_heap_push(heap, [ng + sqrt(hx * hx + hy * hy) * GRID_DEG * HW, ni])
+	route_nodes += n
+	route_last_n = n
+	if not found:
+		_no_way[pair] = true
+		return []
+	# walk back, then keep only the points where the straight track would cross land
+	var cells := []
+	var k := ti
+	while k != si:
+		cells.push_front(k)
+		k = came[k]
+	var pts := [Vector2(lon_fix(lon0), lat0)]
+	for ci2 in cells:
+		pts.append(_cell_pos(Vector2i(ci2 % GRID_W, ci2 / GRID_W)))
+	pts[pts.size() - 1] = Vector2(lon1, lat1)
+	var out := []
+	var i := 0
+	while i < pts.size() - 1:
+		var j := pts.size() - 1
+		while j > i + 1 and not (_grid_clear(pts[i], pts[j]) and _fine_clear(pts[i], pts[j])):
+			j -= 1
+		out.append([pts[j].x, pts[j].y])
+		i = j
+	return out
+
+
+## The real coastline along a leg, every 4 nm (land thinner than a grid cell: New Ireland, the
+## Gazelle peninsula), leaving out the first and last 12 nm where ports sit on the shore.
+static func _fine_clear(a: Vector2, b: Vector2) -> bool:
+	var d := War.dist_nm(a.x, a.y, b.x, b.y)
+	var n := int(d / 4.0)
+	for k in range(1, n):
+		var f := float(k) / n
+		if f * d < 12.0 or (1.0 - f) * d < 12.0:
+			continue
+		var p := a.lerp(b, f)
+		if on_land(p.x, p.y):
+			return false
+	return true
+
+
+## Is the straight line between two points open sea on the route grid? (the end cells may be land: ports)
+static func _grid_clear(a: Vector2, b: Vector2) -> bool:
+	var n := maxi(1, int(maxf(absf(b.x - a.x), absf(b.y - a.y)) / (GRID_DEG * 0.5)))
+	var ca := _cell_of(a.x, a.y)
+	var cb := _cell_of(b.x, b.y)
+	for k in range(1, n):
+		var p := a.lerp(b, float(k) / n)
+		var c := _cell_of(p.x, p.y)
+		if c != ca and c != cb and not _cell_sea(c.x, c.y):
+			return false
+	return true
+
+
+static func _heap_push(h: Array, item: Array) -> void:
+	h.append(item)
+	var i := h.size() - 1
+	while i > 0:
+		var p := (i - 1) / 2
+		if h[p][0] <= h[i][0]:
+			break
+		var tmp = h[p]; h[p] = h[i]; h[i] = tmp
+		i = p
+
+
+static func _heap_pop(h: Array) -> Array:
+	var top: Array = h[0]
+	var last: Array = h.pop_back()
+	if not h.is_empty():
+		h[0] = last
+		var i := 0
+		var n := h.size()
+		while true:
+			var l := i * 2 + 1
+			var r := l + 1
+			var m := i
+			if l < n and h[l][0] < h[m][0]: m = l
+			if r < n and h[r][0] < h[m][0]: m = r
+			if m == i:
+				break
+			var tmp = h[m]; h[m] = h[i]; h[i] = tmp
+			i = m
+	return top
